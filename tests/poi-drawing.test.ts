@@ -43,7 +43,7 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
     { time: 1200, open: 1.093, high: 1.095, low: 1.092, close: 1.094 },
   ];
 
-  describe('Test 1: Form 1 - Vô hạn (Infinite Key Level)', () => {
+  describe('Test 1: Form 1 - Infinite Key Level', () => {
     it('should correctly resolve infinite Key Level with start candle and price bounds', () => {
       const bounds = resolveKeyLevelBounds({
         fromTime: 120,
@@ -81,7 +81,7 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
     });
   });
 
-  describe('Test 2: Form 2 - Có hạn (Finite Key Level with Target Candle Count)', () => {
+  describe('Test 2: Form 2 - Finite Key Level with Target Candle Count', () => {
     it('should correctly resolve finite Key Level with candleCount', () => {
       const bounds = resolveKeyLevelBounds({
         fromTime: 0,
@@ -103,8 +103,8 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
     });
   });
 
-  describe('Test 3: Multi-Timeframe Expansion ("Nở ra") & Contraction ("Co lại")', () => {
-    it('should DISALLOW ("không hiện") when moving from lower timeframe to higher timeframe (M2 -> M5)', () => {
+  describe('Test 3: Multi-Timeframe Expansion & Contraction', () => {
+    it('should DISALLOW (hide) when moving from lower timeframe to higher timeframe (M2 -> M5)', () => {
       const boundsM5 = resolveKeyLevelBounds({
         fromTime: 0,
         topPrice: 1.092,
@@ -118,7 +118,7 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
       expect(boundsM5).toBeNull();
     });
 
-    it('should EXPAND ("nở ra") when moving from higher timeframe to lower timeframe (M5 -> M2)', () => {
+    it('should EXPAND when moving from higher timeframe to lower timeframe (M5 -> M2)', () => {
       const boundsM5 = resolveKeyLevelBounds({
         fromTime: 0,
         topPrice: 1.092,
@@ -180,7 +180,7 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
     });
   });
 
-  describe('Test 4: Candle-Embedded Key Levels ("Nhúng luôn vào data cây nến đó")', () => {
+  describe('Test 4: Candle-Embedded Key Levels', () => {
     it('should normalize candle with embedded keyLevels array and extract into drawings', () => {
       const rawCandles = [
         {
@@ -335,7 +335,7 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
     });
   });
 
-  describe('Test 6: Text Layout & Guaranteed Candle Clearance ("Đảm bảo không đè lên nến")', () => {
+  describe('Test 6: Text Layout & Guaranteed Candle Clearance', () => {
     const mockTimeScale = {
       timeToCoordinate: (t: unknown) => {
         const timeNum = Number(t);
@@ -440,7 +440,7 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
     });
   });
 
-  describe('Test 7: No Border Rendering for POI / Key Level Blocks ("Không có viền cho loại khối này")', () => {
+  describe('Test 7: No Border Rendering for POI / Key Level Blocks', () => {
     const mockCtx = {
       save: vi.fn(),
       restore: vi.fn(),

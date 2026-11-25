@@ -1309,12 +1309,28 @@ export function standardizeChartData(raw: unknown): ForexChartData {
         ? rawObj.category.trim()
         : undefined;
 
+  const timezone =
+    typeof rawObj.timezone === 'string' && rawObj.timezone.trim() !== ''
+      ? rawObj.timezone.trim()
+      : typeof rawObj.gmt === 'string' && rawObj.gmt.trim() !== ''
+        ? rawObj.gmt.trim()
+        : undefined;
+
+  const info =
+    rawObj.info !== null && typeof rawObj.info === 'object'
+      ? (rawObj.info as
+          Record<string, unknown> | Array<{ key: string; value: unknown }>)
+      : undefined;
+
   return {
     symbol,
     title,
     group,
     category: group,
     description,
+    timezone,
+    gmt: timezone,
+    info,
     timeframeUnits,
     timeframeConversions,
     commonDrawings,
@@ -1398,47 +1414,69 @@ export interface ChartCase {
   data: ForexChartData;
 }
 
+const IGNORED_DIRECTORIES = new Set([
+  'node_modules',
+  '.git',
+  '.husky',
+  '.zed',
+  'dist',
+  'build',
+  '.next',
+  '.cache',
+  'coverage',
+  'verify-script',
+]);
+
+export function isChartFileName(name: string): boolean {
+  if (!name || typeof name !== 'string') return false;
+  const lower = name.toLowerCase();
+  return (
+    lower.endsWith('.json.gz') ||
+    lower.endsWith('.gz') ||
+    lower.endsWith('.gzip') ||
+    lower.endsWith('.json')
+  );
+}
+
 export async function parseMultipleChartFiles(
   files: File[],
 ): Promise<ChartCase[]> {
-  const chartFiles = files.filter(
-    (f) =>
-      f.name.endsWith('.json') ||
-      f.name.endsWith('.gz') ||
-      f.name.endsWith('.gzip'),
+  const chartFiles = files.filter((f) => isChartFileName(f.name));
+
+  const parsedCases = await Promise.all(
+    chartFiles.map(async (file) => {
+      try {
+        const { data, fileInfo } = await parseChartFile(file);
+        const cleanName =
+          data.symbol ||
+          fileInfo.name.replace(/\.(json|gz|gzip|\.json\.gz)$/i, '');
+        const rawData = data as unknown as Record<string, unknown>;
+        const title =
+          (typeof data.title === 'string' && data.title.trim()) ||
+          (typeof rawData.scenario === 'string' &&
+            String(rawData.scenario).trim()) ||
+          undefined;
+        const group =
+          (typeof data.group === 'string' && data.group.trim()) ||
+          (typeof data.category === 'string' && data.category.trim()) ||
+          undefined;
+
+        return {
+          id: file.name,
+          name: cleanName,
+          title,
+          group,
+          filename: file.name,
+          data,
+        } as ChartCase;
+      } catch (e) {
+        console.warn(`Failed to parse ${file.name}:`, e);
+        return null;
+      }
+    }),
   );
 
-  const results: ChartCase[] = [];
-  for (const file of chartFiles) {
-    try {
-      const { data, fileInfo } = await parseChartFile(file);
-      const cleanName =
-        data.symbol ||
-        fileInfo.name.replace(/\.(json|gz|gzip|\.json\.gz)$/i, '');
-      const rawData = data as unknown as Record<string, unknown>;
-      const title =
-        (typeof data.title === 'string' && data.title.trim()) ||
-        (typeof rawData.scenario === 'string' &&
-          String(rawData.scenario).trim()) ||
-        undefined;
-      const group =
-        (typeof data.group === 'string' && data.group.trim()) ||
-        (typeof data.category === 'string' && data.category.trim()) ||
-        undefined;
-
-      results.push({
-        id: file.name,
-        name: cleanName,
-        title,
-        group,
-        filename: file.name,
-        data,
-      });
-    } catch (e) {
-      console.warn(`Failed to parse ${file.name}:`, e);
-    }
-  }
-
+  const results = parsedCases.filter(Boolean) as ChartCase[];
   results.sort((a, b) => a.name.localeCompare(b.name));
   return results;
 }
@@ -1491,16 +1529,22 @@ export async function getFilesFromDataTransfer(
 
     const readEntry = async (entry: WebkitFileSystemEntry): Promise<void> => {
       if (entry.isFile) {
-        await new Promise<void>((resolve) => {
-          (entry as WebkitFileEntry).file(
-            (f: File) => {
-              files.push(f);
-              resolve();
-            },
-            () => resolve(),
-          );
-        });
+        if (isChartFileName(entry.name)) {
+          await new Promise<void>((resolve) => {
+            (entry as WebkitFileEntry).file(
+              (f: File) => {
+                files.push(f);
+                resolve();
+              },
+              () => resolve(),
+            );
+          });
+        }
       } else if (entry.isDirectory) {
+        const dirName = entry.name.toLowerCase();
+        if (dirName.startsWith('.') || IGNORED_DIRECTORIES.has(dirName)) {
+          return;
+        }
         const dirReader = (entry as WebkitDirectoryEntry).createReader();
         const subEntries = await new Promise<WebkitFileSystemEntry[]>(
           (resolve) => {
@@ -1524,7 +1568,9 @@ export async function getFilesFromDataTransfer(
   }
 
   if (dataTransfer.files && dataTransfer.files.length > 0) {
-    return Array.from(dataTransfer.files);
+    return Array.from(dataTransfer.files).filter((f) =>
+      isChartFileName(f.name),
+    );
   }
   return files;
 }
@@ -1546,24 +1592,42 @@ export interface FileSystemDirectoryHandleLike extends FileSystemHandleLike {
 
 export async function getFilesFromDirectoryHandle(
   dirHandle: unknown,
+  maxDepth: number = 4,
+  currentDepth: number = 0,
 ): Promise<File[]> {
   const files: File[] = [];
   if (!dirHandle || typeof dirHandle !== 'object') return files;
+  if (currentDepth > maxDepth) return files;
 
   const typedHandle = dirHandle as FileSystemDirectoryHandleLike;
   if (typeof typedHandle.values !== 'function') return files;
 
+  const pendingSubDirs: FileSystemDirectoryHandleLike[] = [];
+
   for await (const entry of typedHandle.values()) {
     if (entry.kind === 'file') {
-      try {
-        const file = await (entry as FileSystemFileHandleLike).getFile();
-        files.push(file);
-      } catch {}
+      if (isChartFileName(entry.name)) {
+        try {
+          const file = await (entry as FileSystemFileHandleLike).getFile();
+          files.push(file);
+        } catch {}
+      }
     } else if (entry.kind === 'directory') {
-      try {
-        const subFiles = await getFilesFromDirectoryHandle(entry);
-        files.push(...subFiles);
-      } catch {}
+      const dirName = entry.name.toLowerCase();
+      if (!dirName.startsWith('.') && !IGNORED_DIRECTORIES.has(dirName)) {
+        pendingSubDirs.push(entry as FileSystemDirectoryHandleLike);
+      }
+    }
+  }
+
+  if (pendingSubDirs.length > 0) {
+    const subDirFiles = await Promise.all(
+      pendingSubDirs.map((subDir) =>
+        getFilesFromDirectoryHandle(subDir, maxDepth, currentDepth + 1),
+      ),
+    );
+    for (const sub of subDirFiles) {
+      files.push(...sub);
     }
   }
 

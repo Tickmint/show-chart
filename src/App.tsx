@@ -18,6 +18,7 @@ import {
   FolderOpen,
   Folder,
   Check,
+  Info,
 } from 'lucide-react';
 import {
   type ForexChartData,
@@ -50,6 +51,7 @@ const ForexChart = lazy(() => import('./components/Chart/ForexChart.js'));
 const LineItemsPopover = lazy(
   () => import('./components/Controls/LineItemsPopover.js'),
 );
+const InfoPopover = lazy(() => import('./components/Controls/InfoPopover.js'));
 const UploadModal = lazy(() => import('./components/Modals/UploadModal.js'));
 
 export const App: React.FC = () => {
@@ -67,6 +69,7 @@ export const App: React.FC = () => {
   }>({});
 
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
+  const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
   const [isNewsVisible] = useState<boolean>(true);
   const [hoveredDrawingId, setHoveredDrawingId] = useState<string | null>(null);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
@@ -77,6 +80,53 @@ export const App: React.FC = () => {
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
   const caseDropdownTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const caseDropdownContainerRef = useRef<HTMLDivElement>(null);
+  const infoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const elementsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const handleInfoMouseEnter = useCallback(() => {
+    if (infoTimeoutRef.current) {
+      clearTimeout(infoTimeoutRef.current);
+      infoTimeoutRef.current = null;
+    }
+    if (elementsTimeoutRef.current) {
+      clearTimeout(elementsTimeoutRef.current);
+      elementsTimeoutRef.current = null;
+    }
+    setIsPopoverOpen(false);
+    setIsInfoOpen(true);
+  }, []);
+
+  const handleInfoMouseLeave = useCallback(() => {
+    infoTimeoutRef.current = setTimeout(() => {
+      setIsInfoOpen(false);
+    }, 200);
+  }, []);
+
+  const handleElementsMouseEnter = useCallback(() => {
+    if (elementsTimeoutRef.current) {
+      clearTimeout(elementsTimeoutRef.current);
+      elementsTimeoutRef.current = null;
+    }
+    if (infoTimeoutRef.current) {
+      clearTimeout(infoTimeoutRef.current);
+      infoTimeoutRef.current = null;
+    }
+    setIsInfoOpen(false);
+    setIsPopoverOpen(true);
+  }, []);
+
+  const handleElementsMouseLeave = useCallback(() => {
+    elementsTimeoutRef.current = setTimeout(() => {
+      setIsPopoverOpen(false);
+    }, 200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (infoTimeoutRef.current) clearTimeout(infoTimeoutRef.current);
+      if (elementsTimeoutRef.current) clearTimeout(elementsTimeoutRef.current);
+    };
+  }, []);
 
   const handleCaseMouseEnter = useCallback(() => {
     if (caseDropdownTimeoutRef.current) {
@@ -669,49 +719,52 @@ export const App: React.FC = () => {
         style={{ right: `${Math.max(76, priceScaleWidth) + 12}px` }}
       >
         {hasCandles && (
-          <div className="relative">
-            <button
-              id="btn-show-hide-item"
-              onClick={() => setIsPopoverOpen((prev) => !prev)}
-              className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
-                isPopoverOpen
-                  ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
-                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-              title="Show / Hide active elements in this timeframe"
-            >
-              {visibleElementsCount > 0 ? (
-                <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
-              ) : (
-                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              )}
-              <span className="leading-none">Elements</span>
-              <span
-                className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none ${
-                  isPopoverOpen
-                    ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
-                }`}
-              >
-                {visibleElementsCount}/{activeElements.length}
-              </span>
-            </button>
+          <button
+            id="btn-chart-info"
+            onClick={() => setIsInfoOpen((prev) => !prev)}
+            onMouseEnter={handleInfoMouseEnter}
+            onMouseLeave={handleInfoMouseLeave}
+            className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+              isInfoOpen
+                ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
+                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title="Show Chart Information & Time Range"
+          >
+            <Info className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+            <span className="leading-none">Info</span>
+          </button>
+        )}
 
-            {isPopoverOpen && (
-              <Suspense fallback={null}>
-                <LineItemsPopover
-                  isOpen={isPopoverOpen}
-                  onClose={() => setIsPopoverOpen(false)}
-                  elements={activeElements}
-                  elementVisibility={elementVisibility}
-                  onToggleElementVisibility={handleToggleElementVisibility}
-                  onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
-                  hoveredElementId={hoveredElementId}
-                  onHoverElement={setHoveredElementId}
-                />
-              </Suspense>
+        {hasCandles && (
+          <button
+            id="btn-show-hide-item"
+            onClick={() => setIsPopoverOpen((prev) => !prev)}
+            onMouseEnter={handleElementsMouseEnter}
+            onMouseLeave={handleElementsMouseLeave}
+            className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+              isPopoverOpen
+                ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
+                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title="Show / Hide active elements in this timeframe"
+          >
+            {visibleElementsCount > 0 ? (
+              <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             )}
-          </div>
+            <span className="leading-none">Elements</span>
+            <span
+              className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none ${
+                isPopoverOpen
+                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
+              }`}
+            >
+              {visibleElementsCount}/{activeElements.length}
+            </span>
+          </button>
         )}
 
         <button
@@ -729,6 +782,35 @@ export const App: React.FC = () => {
             <Moon className="w-4 h-4 text-slate-700" />
           )}
         </button>
+
+        {isInfoOpen && hasCandles && (
+          <Suspense fallback={null}>
+            <InfoPopover
+              isOpen={isInfoOpen}
+              onClose={() => setIsInfoOpen(false)}
+              chartData={chartData}
+              onMouseEnter={handleInfoMouseEnter}
+              onMouseLeave={handleInfoMouseLeave}
+            />
+          </Suspense>
+        )}
+
+        {isPopoverOpen && hasCandles && (
+          <Suspense fallback={null}>
+            <LineItemsPopover
+              isOpen={isPopoverOpen}
+              onClose={() => setIsPopoverOpen(false)}
+              elements={activeElements}
+              elementVisibility={elementVisibility}
+              onToggleElementVisibility={handleToggleElementVisibility}
+              onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
+              hoveredElementId={hoveredElementId}
+              onHoverElement={setHoveredElementId}
+              onMouseEnter={handleElementsMouseEnter}
+              onMouseLeave={handleElementsMouseLeave}
+            />
+          </Suspense>
+        )}
       </div>
 
       <main className="w-full h-full relative">

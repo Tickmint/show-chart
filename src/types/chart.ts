@@ -241,6 +241,9 @@ export interface ForexChartData {
   group?: string;
   category?: string;
   description?: string;
+  timezone?: string;
+  gmt?: string;
+  info?: Record<string, unknown> | Array<{ key: string; value: unknown }>;
   timeframeUnits?: Record<string, number>;
   timeframeConversions?: TimeframeConversion[];
   commonDrawings?: Drawing[];

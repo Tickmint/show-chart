@@ -14,6 +14,8 @@ export interface LineItemsPopoverProps {
   hoveredElementId: string | null;
   onHoverElement: (id: string | null) => void;
   rightOffset?: number;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }
 
 export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
@@ -26,6 +28,8 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
   hoveredElementId,
   onHoverElement,
   rightOffset,
+  onMouseEnter,
+  onMouseLeave,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -92,10 +96,12 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
   return (
     <div
       ref={panelRef}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       style={
         rightOffset !== undefined ? { right: `${rightOffset}px` } : undefined
       }
-      className={`absolute z-40 w-88 max-h-[75vh] bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-700/80 rounded-xl flex flex-col overflow-hidden text-xs select-none backdrop-blur-md shadow-xl ${
+      className={`absolute z-40 w-[360px] max-h-[75vh] bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl flex flex-col overflow-hidden text-xs select-none shadow-none ${
         rightOffset !== undefined ? 'top-12' : 'top-full mt-1.5 right-0'
       }`}
     >
