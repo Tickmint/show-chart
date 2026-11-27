@@ -40,19 +40,17 @@ import {
   parseTimeframeDuration,
 } from './utils/timeframeService.js';
 import { type ForexChartRef } from './components/Chart/ForexChart.js';
+import { type ChartCase } from './utils/fileParser.js';
 import {
-  parseChartFile,
-  parseMultipleChartFiles,
-  getFilesFromDataTransfer,
-  type ChartCase,
-} from './utils/fileParser.js';
+  extractCaseIdFromPath,
+  fetchRemoteCase,
+} from './utils/cloudCaseService.js';
 
 const ForexChart = lazy(() => import('./components/Chart/ForexChart.js'));
 const LineItemsPopover = lazy(
   () => import('./components/Controls/LineItemsPopover.js'),
 );
 const InfoPopover = lazy(() => import('./components/Controls/InfoPopover.js'));
-const UploadModal = lazy(() => import('./components/Modals/UploadModal.js'));
 
 export const App: React.FC = () => {
   const chartRef = useRef<ForexChartRef>(null);
@@ -75,6 +73,29 @@ export const App: React.FC = () => {
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [priceScaleWidth, setPriceScaleWidth] = useState<number>(68);
+
+  const [currentCaseId, setCurrentCaseId] = useState<string | null>(() => {
+    return typeof window !== 'undefined'
+      ? extractCaseIdFromPath(window.location.pathname)
+      : null;
+  });
+  const [isLoadingCase, setIsLoadingCase] = useState<boolean>(false);
+  const [caseError, setCaseError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleLocationChange = () => {
+      const id = extractCaseIdFromPath(window.location.pathname);
+      setCurrentCaseId(id);
+      if (!id) {
+        setCases([]);
+        setChartData({ symbol: '', timeframes: {} });
+        setCaseError(null);
+      }
+    };
+
+    window.addEventListener('popstate', handleLocationChange);
+    return () => window.removeEventListener('popstate', handleLocationChange);
+  }, []);
 
   const [isCaseDropdownOpen, setIsCaseDropdownOpen] = useState<boolean>(false);
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
@@ -419,6 +440,45 @@ export const App: React.FC = () => {
     [handleDataLoaded],
   );
 
+  useEffect(() => {
+    if (!currentCaseId) return;
+
+    let isCancelled = false;
+
+    void Promise.resolve().then(async () => {
+      if (isCancelled) return;
+      setIsLoadingCase(true);
+      setCaseError(null);
+
+      try {
+        const res = await fetchRemoteCase(currentCaseId);
+        if (isCancelled) return;
+        const caseItem: ChartCase = {
+          id: res.id,
+          name: res.name,
+          title: res.title,
+          group: res.group,
+          filename: `${res.id}.json.gz`,
+          data: res.data,
+        };
+        handleCasesLoaded([caseItem], 0);
+      } catch (err: unknown) {
+        if (isCancelled) return;
+        const msg =
+          err instanceof Error ? err.message : 'Failed to load case data.';
+        setCaseError(msg);
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingCase(false);
+        }
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentCaseId, handleCasesLoaded]);
+
   const handleSwitchCase = useCallback(
     (newIndex: number) => {
       if (cases.length === 0) return;
@@ -430,40 +490,6 @@ export const App: React.FC = () => {
     },
     [cases, handleDataLoaded],
   );
-
-  const handleDropOnWindow = async (e: React.DragEvent) => {
-    e.preventDefault();
-    try {
-      const files = await getFilesFromDataTransfer(e.dataTransfer);
-      const chartFiles = files.filter(
-        (f) =>
-          f.name.endsWith('.json') ||
-          f.name.endsWith('.gz') ||
-          f.name.endsWith('.gzip'),
-      );
-      if (chartFiles.length === 1) {
-        const { data, fileInfo } = await parseChartFile(chartFiles[0]!);
-        handleCasesLoaded(
-          [
-            {
-              id: chartFiles[0]!.name,
-              name:
-                data.symbol ||
-                fileInfo.name.replace(/\.(json|gz|gzip|\.json\.gz)$/i, ''),
-              filename: chartFiles[0]!.name,
-              data,
-            },
-          ],
-          0,
-        );
-      } else if (chartFiles.length > 1) {
-        const parsedCases = await parseMultipleChartFiles(chartFiles);
-        if (parsedCases.length > 0) {
-          handleCasesLoaded(parsedCases, 0);
-        }
-      }
-    } catch {}
-  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -498,11 +524,7 @@ export const App: React.FC = () => {
   }, [availableTimeframes, cases.length, currentCaseIndex, handleSwitchCase]);
 
   return (
-    <div
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={handleDropOnWindow}
-      className="relative h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 select-none"
-    >
+    <div className="relative h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 select-none">
       <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
         {cases.length > 1 && (
           <div
@@ -843,16 +865,26 @@ export const App: React.FC = () => {
         </Suspense>
       </main>
 
-      {!hasCandles && (
-        <Suspense fallback={null}>
-          <UploadModal
-            isOpen={true}
-            showCloseButton={false}
-            onClose={() => {}}
-            onDataLoaded={handleDataLoaded}
-            onCasesLoaded={handleCasesLoaded}
-          />
-        </Suspense>
+      {isLoadingCase && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-50 dark:bg-[#090d16] text-slate-700 dark:text-slate-200 gap-3">
+          <div className="w-9 h-9 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      )}
+
+      {!hasCandles && !isLoadingCase && (caseError || !currentCaseId) && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-200">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 shadow-xl text-center flex flex-col items-center">
+            <div className="text-5xl font-black text-slate-400 dark:text-slate-500 mb-2 font-mono">
+              404
+            </div>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-1">
+              Page Not Found
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              The requested resource could not be found.
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

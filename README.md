@@ -6,46 +6,6 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
 
 ---
 
-## 🌟 Key Features
-
-1. **Directional Lines (Up or Down)**:
-   - **Upward (`direction: "up"`)**: Connects from the Low of the first candle to the High of the last candle.
-   - **Downward (`direction: "down"`)**: Connects from the High of the first candle to the Low of the last candle.
-   - Seamless line rendering without bulky end nodes.
-
-2. **1-Way Downward Inheritance & Stretch**:
-   - Technical elements are defined per source timeframe (`sourceTimeframe`).
-   - Higher timeframe elements (e.g. `H1`) automatically project down to lower timeframes (`M15`, `M5`). Lower timeframe drawings never display on higher timeframes.
-
-3. **Sub-Candle Wick Snapping**:
-   - When viewing higher timeframe drawings on lower timeframes, anchor points automatically snap to the true peak High and trough Low within that time window.
-   - Correctly handles fractional timeframe ratios (e.g. `M5` to `M2` with ratio 2.5).
-
-4. **Market Structure**:
-   - Supports trend structure models:
-     - **Bullish Market Structure (HH - HL)**: Higher Highs and Higher Lows.
-     - **Bearish Market Structure (LH - LL)**: Lower Highs and Lower Lows.
-   - Groups multi-segment structures into a single Element, toggleable via one click.
-
-5. **Intuitive Element Management**:
-   - Toolbar button shows active vs total elements count.
-   - Clean popover lists elements with timeframe badges and hover highlighting.
-
-6. **Fibonacci Retracement & Extension (Pibonacci)**:
-   - Renders specifically on the timeframe where defined (`exactTimeframeOnly: true`).
-   - Supports start/end times and prices, custom levels, and highlight zones.
-
-7. **Dataset Information & Dynamic Time Range**:
-   - Minimalist Info popover without redundant headers or GMT tags.
-   - Automatically deduces start time (minimum open timestamp) and end time (maximum close timestamp) across all timeframes in the dataset.
-   - Formats clean local time matching the user's browser environment.
-
-8. **Comprehensive Automated Verification (`tests/` & `test_data/`)**:
-   - Script `generate_test_data.py` generates multi-timeframe test datasets.
-   - Comprehensive Vitest test suite covering multi-timeframe rules, snapping, drawing geometry, and time calculations.
-
----
-
 ## 📋 JSON Schema Specification
 
 ```json
@@ -140,34 +100,6 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
 
 ---
 
-## 🚀 Getting Started
+## 📖 Deployment Guide & DIY Process
 
-### Development
-
-```bash
-npm run dev
-```
-
-### Production Build
-
-```bash
-npm run build
-```
-
-### Run Tests
-
-```bash
-npm test
-```
-
-### Verify Project (Build, Lint, Format, Types, Tests)
-
-```bash
-npm run verify
-```
-
-### Generate Test Datasets (.json & .json.gz)
-
-```bash
-python test_data/generate_test_data.py
-```
+See the complete, step-by-step guide on configuring Cloudflare Pages, GitHub Secrets, Branch Protection, and the operational process for future deployments at: **[Detailed Installation & Deployment Guide (DEPLOYMENT.md)](DEPLOYMENT.md)**
