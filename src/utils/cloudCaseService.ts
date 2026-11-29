@@ -1,5 +1,12 @@
-import { decompressGzip, standardizeChartData } from './fileParser.js';
+import {
+  decompressGzip,
+  standardizeChartData,
+  type ChartCase,
+} from './fileParser.js';
 import { type ForexChartData } from '../types/chart.js';
+import { fetchCaseWithItemsFromD1 } from './d1DatabaseService.js';
+
+const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
 
 export interface RemoteCaseResponse {
   id: string;
@@ -9,13 +16,17 @@ export interface RemoteCaseResponse {
   data: ForexChartData;
 }
 
-export interface CloudflareR2Config {
+export interface CloudflareConfig {
   accountId: string;
   apiToken: string;
   r2Bucket: string;
+  d1DatabaseId?: string;
+  d1ApiToken?: string;
 }
 
-export function getCloudflareConfig(): CloudflareR2Config {
+export type CloudflareR2Config = CloudflareConfig;
+
+export function getCloudflareConfig(): CloudflareConfig {
   const env = typeof import.meta !== 'undefined' ? import.meta.env : undefined;
   const accountId = (
     env?.VITE_CLOUDFLARE_ACCOUNT_ID ||
@@ -36,8 +47,18 @@ export function getCloudflareConfig(): CloudflareR2Config {
     env?.CLOUDFLARE_R2_BUCKET ||
     'tickmint-case-data'
   ).trim();
+  const d1DatabaseId = (
+    env?.VITE_CLOUDFLARE_D1_DATABASE_ID ||
+    env?.CLOUDFLARE_D1_DATABASE_ID ||
+    ''
+  ).trim();
+  const d1ApiToken = (
+    env?.VITE_CLOUDFLARE_D1_API_TOKEN ||
+    env?.CLOUDFLARE_D1_API_TOKEN ||
+    apiToken
+  ).trim();
 
-  return { accountId, apiToken, r2Bucket };
+  return { accountId, apiToken, r2Bucket, d1DatabaseId, d1ApiToken };
 }
 
 export function extractCaseIdFromPath(
@@ -57,12 +78,26 @@ export function extractCaseIdFromPath(
   return null;
 }
 
-export async function fetchRemoteCase(
-  caseId: string,
-  customConfig?: Partial<CloudflareR2Config>,
-): Promise<RemoteCaseResponse> {
-  const cleanId = caseId.trim();
-  if (!cleanId) {
+function stripCasesDataPrefix(key: string): string {
+  if (key.startsWith('cases-data/')) {
+    return key.slice('cases-data/'.length);
+  }
+  return key;
+}
+
+function stripChartExtension(key: string): string {
+  if (key.endsWith('.json.gz')) return key.slice(0, -8);
+  if (key.endsWith('.json')) return key.slice(0, -5);
+  if (key.endsWith('.gz')) return key.slice(0, -3);
+  return key;
+}
+
+export async function fetchR2ChartData(
+  r2Key: string,
+  customConfig?: Partial<CloudflareConfig>,
+): Promise<ForexChartData> {
+  const cleanKey = r2Key.trim().replace(/^\/+/, '');
+  if (!cleanKey) {
     throw new Error('Case ID cannot be empty');
   }
 
@@ -74,31 +109,81 @@ export async function fetchRemoteCase(
     headers?: Record<string, string>;
   }> = [];
 
+  const baseName = stripChartExtension(cleanKey);
+  const hasExt =
+    cleanKey.endsWith('.json.gz') ||
+    cleanKey.endsWith('.gz') ||
+    cleanKey.endsWith('.json');
+
   if (config.accountId && config.apiToken) {
     const authHeaders = {
       Authorization: `Bearer ${config.apiToken}`,
     };
-    candidateRequests.push({
-      url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/cases-data/${cleanId}.json.gz`,
-      headers: authHeaders,
-    });
-    candidateRequests.push({
-      url: `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/cases-data/${cleanId}.json.gz`,
-      headers: authHeaders,
-    });
-    candidateRequests.push({
-      url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${cleanId}.json.gz`,
-      headers: authHeaders,
-    });
-    candidateRequests.push({
-      url: `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${cleanId}.json.gz`,
-      headers: authHeaders,
-    });
+
+    if (cleanKey.startsWith('cases-data/')) {
+      const stripped = stripCasesDataPrefix(cleanKey);
+      const strippedBase = stripChartExtension(stripped);
+      candidateRequests.push({
+        url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/cases-data/${strippedBase}.json.gz`,
+        headers: authHeaders,
+      });
+      candidateRequests.push({
+        url: `${CLOUDFLARE_API_BASE}/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/cases-data/${strippedBase}.json.gz`,
+        headers: authHeaders,
+      });
+      if (cleanKey !== `cases-data/${strippedBase}.json.gz`) {
+        candidateRequests.push({
+          url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${cleanKey}`,
+          headers: authHeaders,
+        });
+        candidateRequests.push({
+          url: `${CLOUDFLARE_API_BASE}/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${cleanKey}`,
+          headers: authHeaders,
+        });
+      }
+    } else {
+      candidateRequests.push({
+        url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/cases-data/${baseName}.json.gz`,
+        headers: authHeaders,
+      });
+      candidateRequests.push({
+        url: `${CLOUDFLARE_API_BASE}/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/cases-data/${baseName}.json.gz`,
+        headers: authHeaders,
+      });
+      candidateRequests.push({
+        url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${baseName}.json.gz`,
+        headers: authHeaders,
+      });
+      candidateRequests.push({
+        url: `${CLOUDFLARE_API_BASE}/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${baseName}.json.gz`,
+        headers: authHeaders,
+      });
+      if (hasExt) {
+        candidateRequests.push({
+          url: `/api/cloudflare/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${cleanKey}`,
+          headers: authHeaders,
+        });
+        candidateRequests.push({
+          url: `${CLOUDFLARE_API_BASE}/accounts/${config.accountId}/r2/buckets/${config.r2Bucket}/objects/${cleanKey}`,
+          headers: authHeaders,
+        });
+      }
+    }
   }
 
-  candidateRequests.push({ url: `/cases-data/${cleanId}.json.gz` });
-  candidateRequests.push({ url: `/${cleanId}.json.gz` });
-  candidateRequests.push({ url: `/cases-data/${cleanId}.json` });
+  if (cleanKey.startsWith('cases-data/')) {
+    candidateRequests.push({ url: `/${cleanKey}` });
+    const stripped = stripChartExtension(stripCasesDataPrefix(cleanKey));
+    candidateRequests.push({ url: `/cases-data/${stripped}.json.gz` });
+    candidateRequests.push({ url: `/cases-data/${stripped}.json` });
+  } else {
+    candidateRequests.push({ url: `/cases-data/${baseName}.json.gz` });
+    candidateRequests.push({ url: `/${baseName}.json.gz` });
+    candidateRequests.push({ url: `/cases-data/${baseName}.json` });
+    if (hasExt) {
+      candidateRequests.push({ url: `/${cleanKey}` });
+    }
+  }
 
   let lastError: Error | null = null;
 
@@ -130,31 +215,102 @@ export async function fetchRemoteCase(
       }
 
       const parsed = JSON.parse(jsonString);
-      const data = standardizeChartData(parsed);
-
-      const rawData = data as unknown as Record<string, unknown>;
-      const title =
-        (typeof data.title === 'string' && data.title.trim()) ||
-        (typeof rawData.scenario === 'string' &&
-          String(rawData.scenario).trim()) ||
-        undefined;
-      const group =
-        (typeof data.group === 'string' && data.group.trim()) ||
-        (typeof data.category === 'string' && data.category.trim()) ||
-        undefined;
-      const cleanName = data.symbol || cleanId;
-
-      return {
-        id: cleanId,
-        name: cleanName,
-        title,
-        group,
-        data,
-      };
+      return standardizeChartData(parsed);
     } catch (err) {
       lastError = err as Error;
     }
   }
 
-  throw lastError || new Error(`Case '${cleanId}' not found on server.`);
+  throw lastError || new Error(`Case '${cleanKey}' not found on server.`);
+}
+
+export async function fetchRemoteCase(
+  caseId: string,
+  customConfig?: Partial<CloudflareConfig>,
+): Promise<RemoteCaseResponse> {
+  const cleanId = caseId.trim();
+  if (!cleanId) {
+    throw new Error('Case ID cannot be empty');
+  }
+
+  const data = await fetchR2ChartData(cleanId, customConfig);
+
+  const rawData = data as unknown as Record<string, unknown>;
+  const title =
+    (typeof data.title === 'string' && data.title.trim()) ||
+    (typeof rawData.scenario === 'string' && String(rawData.scenario).trim()) ||
+    undefined;
+  const group =
+    (typeof data.group === 'string' && data.group.trim()) ||
+    (typeof data.category === 'string' && data.category.trim()) ||
+    undefined;
+  const cleanName = data.symbol || cleanId;
+
+  return {
+    id: cleanId,
+    name: cleanName,
+    title,
+    group,
+    data,
+  };
+}
+
+export async function fetchCaseBundle(
+  caseId: string,
+  customConfig?: Partial<CloudflareConfig>,
+): Promise<ChartCase[]> {
+  const cleanId = caseId.trim();
+  if (!cleanId) {
+    throw new Error('Case ID cannot be empty');
+  }
+
+  try {
+    const d1Case = await fetchCaseWithItemsFromD1(cleanId, customConfig);
+    if (d1Case && d1Case.items && d1Case.items.length > 0) {
+      const results = await Promise.all(
+        d1Case.items.map(async (item): Promise<ChartCase | null> => {
+          try {
+            const chartData = await fetchR2ChartData(item.r2_key, customConfig);
+            return {
+              id: item.id,
+              name: item.name || d1Case.name,
+              title: item.title || d1Case.title || item.name,
+              group: item.group_name || d1Case.group_name || undefined,
+              filename: item.r2_key,
+              data: chartData,
+            };
+          } catch (itemErr) {
+            console.warn(
+              `Could not load chart data for item ${item.id} (${item.r2_key}):`,
+              itemErr,
+            );
+            return null;
+          }
+        }),
+      );
+
+      const loadedCases = results.filter((c): c is ChartCase => c !== null);
+
+      if (loadedCases.length > 0) {
+        return loadedCases;
+      }
+    }
+  } catch (d1Err) {
+    console.warn(
+      `D1 lookup failed for case ${cleanId}, falling back to R2:`,
+      d1Err,
+    );
+  }
+
+  const single = await fetchRemoteCase(cleanId, customConfig);
+  return [
+    {
+      id: single.id,
+      name: single.name,
+      title: single.title,
+      group: single.group,
+      filename: `${single.id}.json.gz`,
+      data: single.data,
+    },
+  ];
 }

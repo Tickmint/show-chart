@@ -1,4 +1,3 @@
-/api/cloudflare/*  https://api.cloudflare.com/client/v4/:splat  200
 /cases/*  /index.html  200
 /case/*   /index.html  200
 /*        /index.html  200

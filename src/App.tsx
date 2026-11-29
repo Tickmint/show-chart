@@ -43,7 +43,7 @@ import { type ForexChartRef } from './components/Chart/ForexChart.js';
 import { type ChartCase } from './utils/fileParser.js';
 import {
   extractCaseIdFromPath,
-  fetchRemoteCase,
+  fetchCaseBundle,
 } from './utils/cloudCaseService.js';
 
 const ForexChart = lazy(() => import('./components/Chart/ForexChart.js'));
@@ -451,17 +451,9 @@ export const App: React.FC = () => {
       setCaseError(null);
 
       try {
-        const res = await fetchRemoteCase(currentCaseId);
+        const bundle = await fetchCaseBundle(currentCaseId);
         if (isCancelled) return;
-        const caseItem: ChartCase = {
-          id: res.id,
-          name: res.name,
-          title: res.title,
-          group: res.group,
-          filename: `${res.id}.json.gz`,
-          data: res.data,
-        };
-        handleCasesLoaded([caseItem], 0);
+        handleCasesLoaded(bundle, 0);
       } catch (err: unknown) {
         if (isCancelled) return;
         const msg =

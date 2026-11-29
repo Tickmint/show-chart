@@ -100,6 +100,45 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
 
 ---
 
+## 🗄️ Cloudflare Database (D1) & Relational Schema
+
+Ứng dụng là **Public Viewer (Chỉ Đọc - Read-Only)**, hỗ trợ truy xuất bộ dữ liệu qua **Cloudflare D1** (Database quan hệ SQL) kết hợp với **Cloudflare R2** (Lưu trữ file nhị phân nén đồ thị `.json.gz`).
+
+### 1. Bảng `cases` (Bộ Case Nghiên Cứu / Setup)
+
+Quản lý thông tin định danh và mô tả tổng quan của từng bộ case:
+
+| Cột           | Kiểu               | Mô Tả                                                            |
+| :------------ | :----------------- | :--------------------------------------------------------------- |
+| `id`          | `TEXT PRIMARY KEY` | Mã định danh case (ví dụ: `forex-majors-study`, `eur-usd-setup`) |
+| `name`        | `TEXT NOT NULL`    | Tên nhận diện case (ví dụ: `EUR/USD Market Structure`)           |
+| `title`       | `TEXT`             | Tiêu đề hiển thị chi tiết                                        |
+| `description` | `TEXT`             | Mô tả nội dung nghiên cứu của case                               |
+| `group_name`  | `TEXT`             | Nhóm phân loại (ví dụ: `Forex Majors`, `Breakout Strategies`)    |
+| `created_at`  | `INTEGER`          | Thời điểm tạo (Unix timestamp)                                   |
+| `updated_at`  | `INTEGER`          | Thời điểm cập nhật (Unix timestamp)                              |
+
+### 2. Bảng `case_items` (Các Trường Hợp Thuộc Case)
+
+Quản lý danh sách các trường hợp con / kịch bản phân tích thuộc về một case:
+
+| Cột           | Kiểu               | Mô Tả                                                       |
+| :------------ | :----------------- | :---------------------------------------------------------- |
+| `id`          | `TEXT PRIMARY KEY` | Mã định danh kịch bản (ví dụ: `eur-usd-scenario-1`)         |
+| `case_id`     | `TEXT NOT NULL`    | Khóa ngoại tham chiếu đến `cases(id)` (ON DELETE CASCADE)   |
+| `name`        | `TEXT NOT NULL`    | Tên trường hợp con (ví dụ: `Scenario 1: Bullish Breakout`)  |
+| `title`       | `TEXT`             | Tiêu đề chi tiết của trường hợp con                         |
+| `description` | `TEXT`             | Mô tả kịch bản                                              |
+| `group_name`  | `TEXT`             | Nhóm con (nếu có)                                           |
+| `order_index` | `INTEGER`          | Thứ tự sắp xếp hiển thị trên thanh điều hướng               |
+| `r2_key`      | `TEXT NOT NULL`    | Khóa đường dẫn file `.json.gz` tương ứng trên Cloudflare R2 |
+| `created_at`  | `INTEGER`          | Thời điểm tạo                                               |
+| `updated_at`  | `INTEGER`          | Thời điểm cập nhật                                          |
+
+DDL khởi tạo có sẵn tại [d1/schema.sql](file:///C:/Users/BINH/Documents/Documents/Tickmint/show-chart/d1/schema.sql).
+
+---
+
 ## 📖 Deployment Guide & DIY Process
 
 See the complete, step-by-step guide on configuring Cloudflare Pages, GitHub Secrets, Branch Protection, and the operational process for future deployments at: **[Detailed Installation & Deployment Guide (DEPLOYMENT.md)](DEPLOYMENT.md)**
