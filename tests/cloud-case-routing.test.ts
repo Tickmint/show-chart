@@ -43,13 +43,52 @@ describe('Cloud Case Routing and Remote Fetch Service', () => {
   });
 
   describe('getCloudflareConfig', () => {
-    it('should read cloudflare config with R2 tokens and bucket name', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('should read cloudflare config with API token and bucket name', () => {
       const config = getCloudflareConfig();
       expect(config).toBeDefined();
       expect(typeof config.accountId).toBe('string');
       expect(typeof config.apiToken).toBe('string');
       expect(typeof config.r2Bucket).toBe('string');
       expect(config.r2Bucket).toBe('tickmint-case-data');
+    });
+
+    it('should read VITE_CLOUDFLARE_API_TOKEN into apiToken', () => {
+      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', 'unified-cf-token');
+
+      const config = getCloudflareConfig();
+      expect(config.apiToken).toBe('unified-cf-token');
+    });
+
+    it('should prioritize VITE_CLOUDFLARE_API_TOKEN over legacy VITE_CLOUDFLARE_R2_API_TOKEN', () => {
+      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', 'primary-cf-token');
+      vi.stubEnv('VITE_CLOUDFLARE_R2_API_TOKEN', 'legacy-r2-token');
+
+      const config = getCloudflareConfig();
+      expect(config.apiToken).toBe('primary-cf-token');
+    });
+
+    it('should fall back to legacy VITE_CLOUDFLARE_R2_API_TOKEN when VITE_CLOUDFLARE_API_TOKEN is empty', () => {
+      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', '');
+      vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+      vi.stubEnv('VITE_CLOUDFLARE_R2_API_TOKEN', 'legacy-r2-token');
+
+      const config = getCloudflareConfig();
+      expect(config.apiToken).toBe('legacy-r2-token');
+    });
+
+    it('should not expose d1ApiToken and return empty apiToken when all token env vars are empty', () => {
+      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', '');
+      vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+      vi.stubEnv('VITE_CLOUDFLARE_R2_API_TOKEN', '');
+      vi.stubEnv('CLOUDFLARE_R2_API_TOKEN', '');
+
+      const config = getCloudflareConfig();
+      expect('d1ApiToken' in config).toBe(false);
+      expect(config.apiToken).toBe('');
     });
   });
 

@@ -23,9 +23,9 @@ export async function queryD1<T>(
     throw new Error('Cloudflare Account ID or D1 Database ID is missing.');
   }
 
-  const token = config.d1ApiToken || config.apiToken;
+  const token = config.apiToken;
   if (!token) {
-    throw new Error('Cloudflare D1 API Token is missing.');
+    throw new Error('Cloudflare API Token is missing.');
   }
 
   const authHeaders = {

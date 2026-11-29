@@ -62,9 +62,7 @@ Sao chép mã này vào biến `VITE_CLOUDFLARE_D1_DATABASE_ID` trong file `.env
 6. Tại mục **Edit Account policy**: Chọn tài khoản Cloudflare của bạn (hoặc `All accounts`).
 7. Tại mục **Token expiration**: Chọn **No expiration**.
 8. Bấm **Continue to summary** -> bấm **Create Token**.
-9. Sao chép mã API Token và cấu hình vào các biến:
-   - `VITE_CLOUDFLARE_R2_API_TOKEN`
-   - `VITE_CLOUDFLARE_D1_API_TOKEN`
+9. Sao chép mã API Token và cấu hình vào biến `VITE_CLOUDFLARE_API_TOKEN`.
 
 ---
 
@@ -83,11 +81,10 @@ Sao chép mã này vào biến `VITE_CLOUDFLARE_D1_DATABASE_ID` trong file `.env
 1. Mở repository dự án trên GitHub -> **Settings** -> **Secrets and variables** -> **Actions**.
 2. Thêm các Repository Secret sau:
 
-| Secret Name                        | Ý Nghĩa & Giá Trị Cần Điền                          |
-| :--------------------------------- | :-------------------------------------------------- |
-| `CLOUDFLARE_ACCOUNT_ID`            | Cloudflare Account ID                               |
-| `CLOUDFLARE_PAGE_DEPLOY_API_TOKEN` | API Token quyền Pages Edit (Bước 2.4)               |
-| `VITE_CLOUDFLARE_R2_API_TOKEN`     | API Token quyền R2 Read (Bước 2.3)                  |
-| `VITE_CLOUDFLARE_R2_BUCKET_NAME`   | Tên bucket R2, mặc định `tickmint-case-data`        |
-| `VITE_CLOUDFLARE_D1_DATABASE_ID`   | Database ID của Cloudflare D1 (Bước 2.2)            |
-| `VITE_CLOUDFLARE_D1_API_TOKEN`     | API Token quyền D1 Read (dùng chung token Bước 2.3) |
+| Secret Name                        | Ý Nghĩa & Giá Trị Cần Điền                   |
+| :--------------------------------- | :------------------------------------------- |
+| `CLOUDFLARE_ACCOUNT_ID`            | Cloudflare Account ID                        |
+| `CLOUDFLARE_PAGE_DEPLOY_API_TOKEN` | API Token quyền Pages Edit (Bước 2.4)        |
+| `VITE_CLOUDFLARE_API_TOKEN`        | API Token quyền R2 Read & D1 Read (Bước 2.3) |
+| `VITE_CLOUDFLARE_R2_BUCKET_NAME`   | Tên bucket R2, mặc định `tickmint-case-data` |
+| `VITE_CLOUDFLARE_D1_DATABASE_ID`   | Database ID của Cloudflare D1 (Bước 2.2)     |

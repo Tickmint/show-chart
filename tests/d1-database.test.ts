@@ -33,10 +33,9 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
         queryD1('SELECT * FROM cases', [], {
           accountId: 'acc-123',
           d1DatabaseId: 'db-123',
-          d1ApiToken: '',
           apiToken: '',
         }),
-      ).rejects.toThrow('Cloudflare D1 API Token is missing.');
+      ).rejects.toThrow('Cloudflare API Token is missing.');
     });
 
     it('should send POST request with SQL query, params and authorization header', async () => {
@@ -63,7 +62,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
         {
           accountId: 'acc-123',
           d1DatabaseId: 'db-456',
-          d1ApiToken: 'token-xyz',
+          apiToken: 'token-xyz',
         },
       );
 
@@ -98,7 +97,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
         queryD1('SELECT * FROM cases', [], {
           accountId: 'acc-123',
           d1DatabaseId: 'db-456',
-          d1ApiToken: 'token-xyz',
+          apiToken: 'token-xyz',
         }),
       ).rejects.toThrow('D1 query execution error: no such table: cases');
     });
@@ -165,7 +164,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const res = await fetchCaseWithItemsFromD1('study-1', {
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(callCount).toBe(2);
@@ -190,7 +189,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const res = await fetchCaseWithItemsFromD1('unknown-case', {
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(res).toBeNull();
@@ -257,7 +256,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const res = await fetchCaseWithItemsFromD1('legacy-study', {
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(res).not.toBeNull();
@@ -322,7 +321,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const res = await fetchCaseWithItemsFromD1('empty-items-study', {
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(res).not.toBeNull();
@@ -350,7 +349,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const res = await fetchAllCasesFromD1({
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(res).toEqual(mockList);
@@ -482,7 +481,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const bundle = await fetchCaseBundle('multi-study', {
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(bundle.length).toBe(2);
@@ -548,7 +547,7 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       const bundle = await fetchCaseBundle('standalone_r2_file', {
         accountId: 'acc-123',
         d1DatabaseId: 'db-456',
-        d1ApiToken: 'token-xyz',
+        apiToken: 'token-xyz',
       });
 
       expect(bundle.length).toBe(1);

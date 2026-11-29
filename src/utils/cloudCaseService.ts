@@ -21,7 +21,6 @@ export interface CloudflareConfig {
   apiToken: string;
   r2Bucket: string;
   d1DatabaseId?: string;
-  d1ApiToken?: string;
 }
 
 export type CloudflareR2Config = CloudflareConfig;
@@ -34,10 +33,10 @@ export function getCloudflareConfig(): CloudflareConfig {
     ''
   ).trim();
   const apiToken = (
-    env?.VITE_CLOUDFLARE_R2_API_TOKEN ||
-    env?.CLOUDFLARE_R2_API_TOKEN ||
     env?.VITE_CLOUDFLARE_API_TOKEN ||
     env?.CLOUDFLARE_API_TOKEN ||
+    env?.VITE_CLOUDFLARE_R2_API_TOKEN ||
+    env?.CLOUDFLARE_R2_API_TOKEN ||
     ''
   ).trim();
   const r2Bucket = (
@@ -52,13 +51,8 @@ export function getCloudflareConfig(): CloudflareConfig {
     env?.CLOUDFLARE_D1_DATABASE_ID ||
     ''
   ).trim();
-  const d1ApiToken = (
-    env?.VITE_CLOUDFLARE_D1_API_TOKEN ||
-    env?.CLOUDFLARE_D1_API_TOKEN ||
-    apiToken
-  ).trim();
 
-  return { accountId, apiToken, r2Bucket, d1DatabaseId, d1ApiToken };
+  return { accountId, apiToken, r2Bucket, d1DatabaseId };
 }
 
 export function extractCaseIdFromPath(
