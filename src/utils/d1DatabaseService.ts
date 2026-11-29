@@ -82,31 +82,121 @@ export async function fetchCaseWithItemsFromD1(
   if (!cleanId) return null;
 
   try {
-    let cases: D1Case[];
+    let cases: D1Case[] = [];
     try {
       cases = await queryD1<D1Case>(
-        'SELECT id, name, title, description, group_name, created_at, updated_at FROM cases WHERE id = ? LIMIT 1',
+        'SELECT id, name FROM cases WHERE id = ? LIMIT 1',
         [cleanId],
         customConfig,
       );
     } catch {
-      cases = await queryD1<D1Case>(
-        'SELECT id, name, title, description, category AS group_name, created_at, updated_at FROM cases WHERE id = ? LIMIT 1',
-        [cleanId],
-        customConfig,
-      );
+      try {
+        cases = await queryD1<D1Case>(
+          'SELECT id, name, category AS group_name FROM cases WHERE id = ? LIMIT 1',
+          [cleanId],
+          customConfig,
+        );
+      } catch {
+        cases = [];
+      }
     }
 
-    if (!cases || cases.length === 0 || !cases[0]) {
+    let resolvedCaseId = cleanId;
+    let currentCase = cases[0] || null;
+
+    if (!currentCase) {
+      let itemLookup: Array<{
+        id: string;
+        case_id: string | null;
+        group_id: string | null;
+        group_case_id?: string | null;
+      }> = [];
+
+      try {
+        itemLookup = await queryD1<{
+          id: string;
+          case_id: string | null;
+          group_id: string | null;
+          group_case_id?: string | null;
+        }>(
+          'SELECT ci.id, ci.case_id, ci.group_id, cg.case_id AS group_case_id FROM case_items ci LEFT JOIN case_groups cg ON ci.group_id = cg.id WHERE ci.id = ? LIMIT 1',
+          [cleanId],
+          customConfig,
+        );
+      } catch {
+        try {
+          itemLookup = await queryD1<{
+            id: string;
+            case_id: string | null;
+            group_id: string | null;
+          }>(
+            'SELECT id, case_id, NULL as group_id FROM case_items WHERE id = ? LIMIT 1',
+            [cleanId],
+            customConfig,
+          );
+        } catch {
+          try {
+            itemLookup = await queryD1<{
+              id: string;
+              case_id: string | null;
+              group_id: string | null;
+            }>(
+              'SELECT id, case_id, NULL as group_id FROM case_scenarios WHERE id = ? LIMIT 1',
+              [cleanId],
+              customConfig,
+            );
+          } catch {
+            itemLookup = [];
+          }
+        }
+      }
+
+      if (itemLookup.length > 0 && itemLookup[0]) {
+        const parentId =
+          itemLookup[0].case_id || itemLookup[0].group_case_id || null;
+        if (parentId) {
+          resolvedCaseId = parentId;
+          try {
+            const parentCases = await queryD1<D1Case>(
+              'SELECT id, name FROM cases WHERE id = ? LIMIT 1',
+              [resolvedCaseId],
+              customConfig,
+            );
+            if (parentCases.length > 0 && parentCases[0]) {
+              currentCase = parentCases[0];
+            }
+          } catch {
+            currentCase = null;
+          }
+        }
+      }
+    }
+
+    if (!currentCase) {
+      try {
+        const nameMatches = await queryD1<D1Case>(
+          'SELECT id, name FROM cases WHERE name = ? LIMIT 1',
+          [cleanId],
+          customConfig,
+        );
+        if (nameMatches.length > 0 && nameMatches[0]) {
+          currentCase = nameMatches[0];
+          resolvedCaseId = currentCase.id;
+        }
+      } catch {
+        currentCase = null;
+      }
+    }
+
+    if (!currentCase) {
       return null;
     }
 
-    const currentCase = cases[0];
     let items: D1CaseItem[] = [];
     try {
       items = await queryD1<D1CaseItem>(
-        'SELECT id, case_id, name, title, description, group_name, order_index, r2_key, created_at, updated_at FROM case_items WHERE case_id = ? ORDER BY order_index ASC, id ASC',
-        [cleanId],
+        'SELECT ci.id, ci.case_id, ci.group_id, ci.r2_key, cg.name AS group_name FROM case_items ci LEFT JOIN case_groups cg ON ci.group_id = cg.id WHERE ci.case_id = ? OR cg.case_id = ? OR ci.id = ? ORDER BY ci.id ASC',
+        [resolvedCaseId, resolvedCaseId, resolvedCaseId],
         customConfig,
       );
     } catch {
@@ -116,8 +206,20 @@ export async function fetchCaseWithItemsFromD1(
     if (items.length === 0) {
       try {
         items = await queryD1<D1CaseItem>(
-          'SELECT id, case_id, name, title, description, NULL AS group_name, order_index, r2_key, created_at, updated_at FROM case_scenarios WHERE case_id = ? ORDER BY order_index ASC, id ASC',
-          [cleanId],
+          'SELECT id, case_id, NULL AS group_id, r2_key, NULL AS group_name FROM case_items WHERE case_id = ? ORDER BY id ASC',
+          [resolvedCaseId],
+          customConfig,
+        );
+      } catch {
+        items = [];
+      }
+    }
+
+    if (items.length === 0) {
+      try {
+        items = await queryD1<D1CaseItem>(
+          'SELECT id, case_id, NULL AS group_id, r2_key, NULL AS group_name FROM case_scenarios WHERE case_id = ? ORDER BY id ASC',
+          [resolvedCaseId],
           customConfig,
         );
       } catch {
@@ -140,7 +242,7 @@ export async function fetchAllCasesFromD1(
 ): Promise<D1Case[]> {
   try {
     return await queryD1<D1Case>(
-      'SELECT id, name, title, description, group_name, created_at, updated_at FROM cases ORDER BY group_name ASC, name ASC',
+      'SELECT id, name FROM cases ORDER BY name ASC',
       [],
       customConfig,
     );

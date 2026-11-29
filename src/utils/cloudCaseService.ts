@@ -265,11 +265,35 @@ export async function fetchCaseBundle(
         d1Case.items.map(async (item): Promise<ChartCase | null> => {
           try {
             const chartData = await fetchR2ChartData(item.r2_key, customConfig);
+            const rawData = chartData as unknown as Record<string, unknown>;
+            const chartTitle =
+              (typeof chartData.title === 'string' && chartData.title.trim()) ||
+              (typeof rawData.scenario === 'string' &&
+                String(rawData.scenario).trim()) ||
+              undefined;
+            const itemTitle =
+              item.title ||
+              chartTitle ||
+              d1Case.title ||
+              item.name ||
+              d1Case.name;
+            const itemName =
+              item.name || chartData.symbol || d1Case.name || item.id;
+            const itemGroup =
+              item.group_name !== undefined
+                ? item.group_name || undefined
+                : (typeof chartData.group === 'string' &&
+                    chartData.group.trim()) ||
+                  (typeof rawData.category === 'string' &&
+                    String(rawData.category).trim()) ||
+                  d1Case.group_name ||
+                  undefined;
+
             return {
               id: item.id,
-              name: item.name || d1Case.name,
-              title: item.title || d1Case.title || item.name,
-              group: item.group_name || d1Case.group_name || undefined,
+              name: itemName,
+              title: itemTitle,
+              group: itemGroup,
               filename: item.r2_key,
               data: chartData,
             };
