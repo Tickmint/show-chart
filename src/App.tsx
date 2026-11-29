@@ -18,6 +18,7 @@ import {
   FolderOpen,
   Folder,
   Check,
+  Info,
 } from 'lucide-react';
 import {
   type ForexChartData,
@@ -39,18 +40,17 @@ import {
   parseTimeframeDuration,
 } from './utils/timeframeService.js';
 import { type ForexChartRef } from './components/Chart/ForexChart.js';
+import { type ChartCase } from './utils/fileParser.js';
 import {
-  parseChartFile,
-  parseMultipleChartFiles,
-  getFilesFromDataTransfer,
-  type ChartCase,
-} from './utils/fileParser.js';
+  extractCaseIdFromPath,
+  fetchCaseBundle,
+} from './utils/cloudCaseService.js';
 
 const ForexChart = lazy(() => import('./components/Chart/ForexChart.js'));
 const LineItemsPopover = lazy(
   () => import('./components/Controls/LineItemsPopover.js'),
 );
-const UploadModal = lazy(() => import('./components/Modals/UploadModal.js'));
+const InfoPopover = lazy(() => import('./components/Controls/InfoPopover.js'));
 
 export const App: React.FC = () => {
   const chartRef = useRef<ForexChartRef>(null);
@@ -67,16 +67,87 @@ export const App: React.FC = () => {
   }>({});
 
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
+  const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
   const [isNewsVisible] = useState<boolean>(true);
   const [hoveredDrawingId, setHoveredDrawingId] = useState<string | null>(null);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [priceScaleWidth, setPriceScaleWidth] = useState<number>(68);
 
+  const [currentCaseId, setCurrentCaseId] = useState<string | null>(() => {
+    return typeof window !== 'undefined'
+      ? extractCaseIdFromPath(window.location.pathname)
+      : null;
+  });
+  const [isLoadingCase, setIsLoadingCase] = useState<boolean>(false);
+  const [caseError, setCaseError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleLocationChange = () => {
+      const id = extractCaseIdFromPath(window.location.pathname);
+      setCurrentCaseId(id);
+      if (!id) {
+        setCases([]);
+        setChartData({ symbol: '', timeframes: {} });
+        setCaseError(null);
+      }
+    };
+
+    window.addEventListener('popstate', handleLocationChange);
+    return () => window.removeEventListener('popstate', handleLocationChange);
+  }, []);
+
   const [isCaseDropdownOpen, setIsCaseDropdownOpen] = useState<boolean>(false);
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
   const caseDropdownTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const caseDropdownContainerRef = useRef<HTMLDivElement>(null);
+  const infoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const elementsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const handleInfoMouseEnter = useCallback(() => {
+    if (infoTimeoutRef.current) {
+      clearTimeout(infoTimeoutRef.current);
+      infoTimeoutRef.current = null;
+    }
+    if (elementsTimeoutRef.current) {
+      clearTimeout(elementsTimeoutRef.current);
+      elementsTimeoutRef.current = null;
+    }
+    setIsPopoverOpen(false);
+    setIsInfoOpen(true);
+  }, []);
+
+  const handleInfoMouseLeave = useCallback(() => {
+    infoTimeoutRef.current = setTimeout(() => {
+      setIsInfoOpen(false);
+    }, 200);
+  }, []);
+
+  const handleElementsMouseEnter = useCallback(() => {
+    if (elementsTimeoutRef.current) {
+      clearTimeout(elementsTimeoutRef.current);
+      elementsTimeoutRef.current = null;
+    }
+    if (infoTimeoutRef.current) {
+      clearTimeout(infoTimeoutRef.current);
+      infoTimeoutRef.current = null;
+    }
+    setIsInfoOpen(false);
+    setIsPopoverOpen(true);
+  }, []);
+
+  const handleElementsMouseLeave = useCallback(() => {
+    elementsTimeoutRef.current = setTimeout(() => {
+      setIsPopoverOpen(false);
+    }, 200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (infoTimeoutRef.current) clearTimeout(infoTimeoutRef.current);
+      if (elementsTimeoutRef.current) clearTimeout(elementsTimeoutRef.current);
+    };
+  }, []);
 
   const handleCaseMouseEnter = useCallback(() => {
     if (caseDropdownTimeoutRef.current) {
@@ -369,6 +440,37 @@ export const App: React.FC = () => {
     [handleDataLoaded],
   );
 
+  useEffect(() => {
+    if (!currentCaseId) return;
+
+    let isCancelled = false;
+
+    void Promise.resolve().then(async () => {
+      if (isCancelled) return;
+      setIsLoadingCase(true);
+      setCaseError(null);
+
+      try {
+        const bundle = await fetchCaseBundle(currentCaseId);
+        if (isCancelled) return;
+        handleCasesLoaded(bundle, 0);
+      } catch (err: unknown) {
+        if (isCancelled) return;
+        const msg =
+          err instanceof Error ? err.message : 'Failed to load case data.';
+        setCaseError(msg);
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingCase(false);
+        }
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentCaseId, handleCasesLoaded]);
+
   const handleSwitchCase = useCallback(
     (newIndex: number) => {
       if (cases.length === 0) return;
@@ -380,40 +482,6 @@ export const App: React.FC = () => {
     },
     [cases, handleDataLoaded],
   );
-
-  const handleDropOnWindow = async (e: React.DragEvent) => {
-    e.preventDefault();
-    try {
-      const files = await getFilesFromDataTransfer(e.dataTransfer);
-      const chartFiles = files.filter(
-        (f) =>
-          f.name.endsWith('.json') ||
-          f.name.endsWith('.gz') ||
-          f.name.endsWith('.gzip'),
-      );
-      if (chartFiles.length === 1) {
-        const { data, fileInfo } = await parseChartFile(chartFiles[0]!);
-        handleCasesLoaded(
-          [
-            {
-              id: chartFiles[0]!.name,
-              name:
-                data.symbol ||
-                fileInfo.name.replace(/\.(json|gz|gzip|\.json\.gz)$/i, ''),
-              filename: chartFiles[0]!.name,
-              data,
-            },
-          ],
-          0,
-        );
-      } else if (chartFiles.length > 1) {
-        const parsedCases = await parseMultipleChartFiles(chartFiles);
-        if (parsedCases.length > 0) {
-          handleCasesLoaded(parsedCases, 0);
-        }
-      }
-    } catch {}
-  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -448,11 +516,7 @@ export const App: React.FC = () => {
   }, [availableTimeframes, cases.length, currentCaseIndex, handleSwitchCase]);
 
   return (
-    <div
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={handleDropOnWindow}
-      className="relative h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 select-none"
-    >
+    <div className="relative h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 select-none">
       <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
         {cases.length > 1 && (
           <div
@@ -669,49 +733,52 @@ export const App: React.FC = () => {
         style={{ right: `${Math.max(76, priceScaleWidth) + 12}px` }}
       >
         {hasCandles && (
-          <div className="relative">
-            <button
-              id="btn-show-hide-item"
-              onClick={() => setIsPopoverOpen((prev) => !prev)}
-              className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
-                isPopoverOpen
-                  ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
-                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-              title="Show / Hide active elements in this timeframe"
-            >
-              {visibleElementsCount > 0 ? (
-                <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
-              ) : (
-                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              )}
-              <span className="leading-none">Elements</span>
-              <span
-                className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none ${
-                  isPopoverOpen
-                    ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
-                }`}
-              >
-                {visibleElementsCount}/{activeElements.length}
-              </span>
-            </button>
+          <button
+            id="btn-chart-info"
+            onClick={() => setIsInfoOpen((prev) => !prev)}
+            onMouseEnter={handleInfoMouseEnter}
+            onMouseLeave={handleInfoMouseLeave}
+            className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+              isInfoOpen
+                ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
+                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title="Show Chart Information & Time Range"
+          >
+            <Info className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+            <span className="leading-none">Info</span>
+          </button>
+        )}
 
-            {isPopoverOpen && (
-              <Suspense fallback={null}>
-                <LineItemsPopover
-                  isOpen={isPopoverOpen}
-                  onClose={() => setIsPopoverOpen(false)}
-                  elements={activeElements}
-                  elementVisibility={elementVisibility}
-                  onToggleElementVisibility={handleToggleElementVisibility}
-                  onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
-                  hoveredElementId={hoveredElementId}
-                  onHoverElement={setHoveredElementId}
-                />
-              </Suspense>
+        {hasCandles && (
+          <button
+            id="btn-show-hide-item"
+            onClick={() => setIsPopoverOpen((prev) => !prev)}
+            onMouseEnter={handleElementsMouseEnter}
+            onMouseLeave={handleElementsMouseLeave}
+            className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+              isPopoverOpen
+                ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
+                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title="Show / Hide active elements in this timeframe"
+          >
+            {visibleElementsCount > 0 ? (
+              <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             )}
-          </div>
+            <span className="leading-none">Elements</span>
+            <span
+              className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none ${
+                isPopoverOpen
+                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
+              }`}
+            >
+              {visibleElementsCount}/{activeElements.length}
+            </span>
+          </button>
         )}
 
         <button
@@ -729,6 +796,35 @@ export const App: React.FC = () => {
             <Moon className="w-4 h-4 text-slate-700" />
           )}
         </button>
+
+        {isInfoOpen && hasCandles && (
+          <Suspense fallback={null}>
+            <InfoPopover
+              isOpen={isInfoOpen}
+              onClose={() => setIsInfoOpen(false)}
+              chartData={chartData}
+              onMouseEnter={handleInfoMouseEnter}
+              onMouseLeave={handleInfoMouseLeave}
+            />
+          </Suspense>
+        )}
+
+        {isPopoverOpen && hasCandles && (
+          <Suspense fallback={null}>
+            <LineItemsPopover
+              isOpen={isPopoverOpen}
+              onClose={() => setIsPopoverOpen(false)}
+              elements={activeElements}
+              elementVisibility={elementVisibility}
+              onToggleElementVisibility={handleToggleElementVisibility}
+              onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
+              hoveredElementId={hoveredElementId}
+              onHoverElement={setHoveredElementId}
+              onMouseEnter={handleElementsMouseEnter}
+              onMouseLeave={handleElementsMouseLeave}
+            />
+          </Suspense>
+        )}
       </div>
 
       <main className="w-full h-full relative">
@@ -761,16 +857,26 @@ export const App: React.FC = () => {
         </Suspense>
       </main>
 
-      {!hasCandles && (
-        <Suspense fallback={null}>
-          <UploadModal
-            isOpen={true}
-            showCloseButton={false}
-            onClose={() => {}}
-            onDataLoaded={handleDataLoaded}
-            onCasesLoaded={handleCasesLoaded}
-          />
-        </Suspense>
+      {isLoadingCase && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-50 dark:bg-[#090d16] text-slate-700 dark:text-slate-200 gap-3">
+          <div className="w-9 h-9 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      )}
+
+      {!hasCandles && !isLoadingCase && (caseError || !currentCaseId) && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-200">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 shadow-xl text-center flex flex-col items-center">
+            <div className="text-5xl font-black text-slate-400 dark:text-slate-500 mb-2 font-mono">
+              404
+            </div>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-1">
+              Page Not Found
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              The requested resource could not be found.
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

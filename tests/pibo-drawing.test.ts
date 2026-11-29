@@ -110,7 +110,7 @@ describe('Pibonacci (Fibonacci Retracement & Extension) Feature', () => {
     });
   });
 
-  describe('Test 2: Exact Timeframe Rule ("ở đúng khung thời gian đã đặt cái Pibo đó")', () => {
+  describe('Test 2: Exact Timeframe Rule ("rendered only on exact timeframe where Pibo is defined")', () => {
     it('should allow display on the exact source timeframe and reject on other timeframes', () => {
       const piboH4: PiboDrawing = {
         id: 'pibo-h4',
@@ -222,7 +222,7 @@ describe('Pibonacci (Fibonacci Retracement & Extension) Feature', () => {
     });
   });
 
-  describe('Test 4: Highlight Zones Calculation (e.g. 0.618 -> 0.8 tô màu đỏ)', () => {
+  describe('Test 4: Highlight Zones Calculation (e.g. 0.618 -> 0.8 highlighted red)', () => {
     it('should compute bounds and prices for highlighted zones', () => {
       const bounds = resolvePiboBounds({
         fromTime: 1000,

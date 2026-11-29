@@ -105,6 +105,7 @@ function collectRanges(sf, original) {
     original,
   );
   let token = scanner.scan();
+  const templateStack = [];
   while (token !== ts.SyntaxKind.EndOfFileToken) {
     if (
       token === ts.SyntaxKind.SingleLineCommentTrivia ||
@@ -114,6 +115,29 @@ function collectRanges(sf, original) {
       const end = scanner.getTextPos();
       comments.set(`${pos}:${end}`, { pos, end });
     }
+
+    if (token === ts.SyntaxKind.TemplateHead) {
+      templateStack.push(1);
+    } else if (
+      token === ts.SyntaxKind.OpenBraceToken &&
+      templateStack.length > 0
+    ) {
+      templateStack[templateStack.length - 1]++;
+    } else if (
+      token === ts.SyntaxKind.CloseBraceToken &&
+      templateStack.length > 0
+    ) {
+      templateStack[templateStack.length - 1]--;
+      if (templateStack[templateStack.length - 1] === 0) {
+        templateStack.pop();
+        token = scanner.reScanTemplateToken(false);
+        if (token === ts.SyntaxKind.TemplateMiddle) {
+          templateStack.push(1);
+        }
+        continue;
+      }
+    }
+
     token = scanner.scan();
   }
 

@@ -21,5 +21,11 @@
     "strict": true,
     "target": "ES2022"
   },
-  "include": ["src", "tests", "vite.config.ts", "tailwind.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "functions",
+    "vite.config.ts",
+    "tailwind.config.ts"
+  ]
 }

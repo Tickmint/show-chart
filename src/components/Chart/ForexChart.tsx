@@ -37,6 +37,7 @@ import {
   THEME_PALETTES,
   getThemeChartOptions,
 } from '../../utils/themeService.js';
+import { formatDateTime } from '../../utils/chartInfoService.js';
 
 export interface ForexChartRef {
   resetView: () => void;
@@ -441,6 +442,11 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           ...themeOpts.layout,
           background: { type: ColorType.Solid, color: palette.background },
         },
+        localization: {
+          timeFormatter: (time: number) => {
+            return formatDateTime(time, true);
+          },
+        },
         timeScale: {
           ...themeOpts.timeScale,
           timeVisible: latestPropsRef.current.currentTimeframe !== 'D1',
@@ -448,6 +454,36 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           rightOffset: 12,
           barSpacing: 11,
           minBarSpacing: 1,
+          tickMarkFormatter: (
+            time: Time,
+            tickMarkType: number,
+            locale: string,
+          ) => {
+            const ts =
+              typeof time === 'number'
+                ? time
+                : typeof time === 'string'
+                  ? Date.parse(time) / 1000
+                  : Number(time);
+            if (isNaN(ts)) return null;
+            const date = new Date(ts * 1000);
+            switch (tickMarkType) {
+              case 0:
+                return date.getFullYear().toString();
+              case 1:
+                return date.toLocaleString(locale || 'en-US', {
+                  month: 'short',
+                });
+              case 2:
+                return date.getDate().toString();
+              case 3:
+                return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+              case 4:
+                return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+              default:
+                return null;
+            }
+          },
         },
         rightPriceScale: {
           ...themeOpts.rightPriceScale,
@@ -830,12 +866,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
             <div className="space-y-2 overflow-y-auto pr-1">
               {hoveredNews.news.map((item, idx) => {
                 const itemTime = item.time ?? hoveredNews.candle.time;
-                const formattedTime = new Date(
-                  itemTime * 1000,
-                ).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
+                const formattedTime = formatDateTime(itemTime, false);
                 return (
                   <div
                     key={idx}

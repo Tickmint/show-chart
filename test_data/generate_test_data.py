@@ -21,10 +21,13 @@ Forex Candlestick, Market Structure & POI / Key Level Test Data Generator
 """
 
 import os
+import sys
 import json
 import gzip
+import zlib
 import random
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
+from datetime import datetime, timezone
 
 
 def generate_smooth_swing(
@@ -82,8 +85,8 @@ def generate_base_m1_candles(
       - Swing 2 (200..349 = M5 40..69): H1 -> HL2 (smooth macro pullback, no LTF drawings here)
       - Swing 3 (350..599 = M5 70..119): HL2 -> HH3 (contains M5 FVG Imbalance and Finite POI)
       - Swing 4 (600..849 = M5 120..169): HH3 -> LL4 (contains 2 M5 Marubozu breakout candles breaking Key Level)
-      - Swing 5 (850..1024 = M5 170..204): LL4 -> LH5 (Pullback mới nhất -> M2 forms internal rally into M5 Key Level at LH5)
-      - Swing 6 (1025..1199 = M5 205..239): LH5 -> LL6 (Pulse wave mới nhất -> M2 breaks Key Level & M1 forms micro structure)
+      - Swing 5 (850..1024 = M5 170..204): LL4 -> LH5 (Latest Pullback -> M2 forms internal rally into M5 Key Level at LH5)
+      - Swing 6 (1025..1199 = M5 205..239): LH5 -> LL6 (Latest Impulse -> M2 breaks Key Level & M1 forms micro structure)
     """
     decimals = 5 if base_price < 20 else 2
 
@@ -129,7 +132,7 @@ def generate_base_m1_candles(
 
     # -------------------------------------------------------------
     # 5. Swing 5 & 6: M1 850..1199 (M5 170..239, M2 425..599)
-    # PULLBACK MỚI NHẤT & PULSE WAVE MỚI NHẤT:
+    # LATEST PULLBACK & LATEST IMPULSE WAVE:
     # Here, smaller timeframe M2 develops its structure at the latest M5 Key Level (LH5) and POI (LL4)!
     # -------------------------------------------------------------
     p_m2_h1 = base_price * 0.9990
@@ -153,7 +156,7 @@ def generate_base_m1_candles(
     t1025 = start_time + 1025 * 60
     candles.extend(generate_smooth_swing(candles[-1]["close"], p_m2_ll4, 85, volatility, decimals, t1025))
 
-    # M2 Sw5: 1110..1159 (50 candles = M2 555..579) -> M2 LL4 to M2 LH5 (pullback wave mới nhất of M2)
+    # M2 Sw5: 1110..1159 (50 candles = M2 555..579) -> M2 LL4 to M2 LH5 (latest pullback wave of M2)
     # Inside this wave, M1 forms its micro structure!
     p_m1_h1 = base_price * 0.9968
     p_m1_hl2 = base_price * 0.9962
@@ -459,10 +462,12 @@ def create_forex_dataset(
     base_price: float,
     volatility: float,
     title: Optional[str] = None,
-    group: Optional[str] = None
+    group: Optional[str] = None,
+    extra_info: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """Builds an aligned 3-timeframe (M5, M2, M1) dataset with clean SMC structure and 5 blocks per TF."""
-    random.seed(hash(pair_name) % 100000)
+    seed = zlib.crc32(pair_name.encode("utf-8")) % 100000
+    random.seed(seed)
     base_start_time = 1791158400
     decimals = 5 if base_price < 20 else 2
 
@@ -474,7 +479,7 @@ def create_forex_dataset(
     m2_candles = aggregate_candles(m1_candles, 2, decimals)  # 600 M2 candles
     m5_candles = aggregate_candles(m1_candles, 5, decimals)  # 240 M5 candles
 
-    rng = random.Random(hash(pair_name) % 100000 + 42)
+    rng = random.Random(seed + 42)
     inject_random_news_and_labels(m1_candles, m2_candles, m5_candles, rng)
 
     pair_slug = pair_name.lower().replace('/', '_')
@@ -1242,10 +1247,19 @@ def create_forex_dataset(
         "M1": 60
     }
 
+    info_dict: Dict[str, Any] = {
+        "Strategy": "Smart Money Concepts (SMC)",
+        "Structure": "M5 Macro / M2 Internal / M1 Micro",
+        "Risk / Reward": "1:3.5",
+    }
+    if extra_info:
+        info_dict.update(extra_info)
+
     res = {
         "symbol": pair_name,
         "title": title or f"{pair_name} Multi-Timeframe Market Structure & POI / Key Levels",
         "description": "M5/M2/M1 Hierarchical Market Structure with POI, Key Level, and Imbalance blocks.",
+        "info": info_dict,
         "timeframeUnits": timeframe_units,
         "timeframes": timeframes_dict
     }
@@ -1286,34 +1300,54 @@ def save_test_dataset(data: Dict[str, Any], output_dir: str):
 
 def main():
     root_dir = os.path.dirname(os.path.abspath(__file__))
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--output-dir" and i + 1 < len(args):
+            root_dir = os.path.abspath(args[i + 1])
+            break
+        if arg.startswith("--output-dir="):
+            root_dir = os.path.abspath(arg.split("=", 1)[1])
+            break
     cases_config = [
         {
             "pair": "EUR/USD",
             "price": 1.08200,
             "vol": 0.00030,
             "title": "Asian Liquidity Sweep & London Expansion",
-            "group": "Forex Majors"
+            "group": "Forex Majors",
+            "extra_info": {
+                "Setup": "Asian Liquidity Sweep",
+            }
         },
         {
             "pair": "GBP/USD",
             "price": 1.26500,
             "vol": 0.00035,
             "title": "Marubozu Key Level Breakout & Retest",
-            "group": "Forex Majors"
+            "group": "Forex Majors",
+            "extra_info": {
+                "Setup": "Marubozu Key Level Breakout",
+            }
         },
         {
             "pair": "USD/JPY",
             "price": 154.20,
             "vol": 0.05,
             "title": "Order Block Mitigation & Trend Continuation",
-            "group": None # Case with no group
+            "group": None, # Case with no group
+            "extra_info": {
+                "Setup": "Order Block Mitigation",
+            }
         },
         {
             "pair": "XAU/USD",
             "price": 2650.00,
             "vol": 1.2,
             "title": "High Volatility FVG Imbalance Fill",
-            "group": "Commodities & Metals"
+            "group": "Commodities & Metals",
+            "extra_info": {
+                "Setup": "FVG Imbalance Fill",
+            }
         },
     ]
 
@@ -1330,7 +1364,8 @@ def main():
             item["price"],
             item["vol"],
             title=item["title"],
-            group=item["group"]
+            group=item["group"],
+            extra_info=item.get("extra_info")
         )
         save_test_dataset(dataset, root_dir)
 

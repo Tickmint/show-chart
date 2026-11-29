@@ -6,46 +6,6 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
 
 ---
 
-## 🌟 Key Features
-
-1. **Directional Lines (Chỉ có 2 chiều: Tăng hoặc Giảm)**:
-   - **Chiều tăng (`direction: "up"`)**: Nối từ đáy (Low) của cây nến đầu tiên đến đỉnh (High) của cây nến cuối cùng.
-   - **Chiều giảm (`direction: "down"`)**: Nối từ đỉnh (High) của cây nến đầu tiên đến đáy (Low) của cây nến cuối cùng.
-   - Điểm mút 2 đầu đường vẽ thanh mảnh, liền mạch, không có chấm tròn dư thừa.
-
-2. **Thừa kế 1 chiều (Khung lớn → Khung nhỏ) & Co giãn TradingView**:
-   - Các đường vẽ (Elements) được định nghĩa riêng cho từng khung thời gian (`sourceTimeframe`).
-   - **Thừa kế 1 chiều**: Đường vẽ từ khung lớn (ví dụ `H1`) sẽ tự động hiển thị và kéo dãn xuống các khung nhỏ hơn (`M15`, `M5`). Đường vẽ ở khung nhỏ (`M15`) **không bao giờ** xuất hiện trên khung lớn (`H1`).
-
-3. **Neo bám đỉnh/đáy nến con chính xác tuyệt đối (Sub-Candle Snapping)**:
-   - Khi chuyển từ khung lớn xuống khung nhỏ hơn (ví dụ `H1` ra 4 nến `M15`), đường vẽ tự động quét toàn bộ các nến con trong phạm vi thời gian của nến mẹ:
-     - Điểm đỉnh (`High`): Neo chính xác vào cây nến con có **High cao nhất**.
-     - Điểm đáy (`Low`): Neo chính xác vào cây nến con có **Low thấp nhất**.
-   - Xử lý hoàn hảo cả các trường hợp **không chia hết** (ví dụ từ `M5` sang `M2` với tỷ lệ 2.5).
-
-4. **Sơ đồ Cấu trúc thị trường (Market Structure)**:
-   - Hỗ trợ mô hình cấu trúc xu hướng hoàn chỉnh:
-     - **Bullish Market Structure (HH - HL)**: Higher Highs và Higher Lows.
-     - **Bearish Market Structure (LH - LL)**: Lower Highs và Lower Lows.
-   - Gom các đoạn cấu trúc thành 1 đường line lớn duy nhất (**Element**), bật/tắt toàn bộ cấu trúc chỉ bằng 1 nút bấm.
-
-5. **Quản lý Elements trực quan (Gọn gàng kiểu 1 Line)**:
-   - Nút **Elements** trên thanh công cụ hiển thị số lượng phần tử đang bật / tổng số.
-   - Popover hiển thị danh sách dạng từng dòng gọn gàng, có huy hiệu khung thời gian nguồn (`H4`, `H1`), không hiển thị số lượng line con rườm rà.
-   - Rê chuột vào Element nào thì toàn bộ cấu trúc của Element đó trên biểu đồ sẽ cùng sáng lên.
-
-6. **Pibonacci (Fibonacci Retracement & Extension)**:
-   - Hiển thị chính xác tại **đúng khung thời gian** đã đặt Pibo (`exactTimeframeOnly: true`), không kế thừa sang các khung thời gian khác.
-   - Hỗ trợ đầy đủ: điểm bắt đầu (`fromTime`/`fromCandleIndex`), điểm kết thúc (`toTime`/`toCandleIndex`), giá bắt đầu (`fromPrice`), giá kết thúc (`toPrice`).
-   - Cấu hình các điểm đầu và cuối: ví dụ `startLevel: 0`, `endLevel: 1` hoặc `1.618`, hoặc danh sách `levels` tùy chỉnh.
-   - Tô màu các vùng cụ thể: ví dụ `0.618 -> 0.8` tô màu đỏ (`zones: [{ fromLevel: 0.618, toLevel: 0.8, color: "red" }]`).
-
-7. **Tập tin kiểm thử tập trung (`test_data/` & `tests/`)**:
-   - Thư mục `test_data/` chứa script Python `generate_test_data.py` sinh dữ liệu chuẩn hóa Market Structure.
-   - Thư mục `tests/` sử dụng Vitest kiểm tra tự động tỷ lệ chuyển đổi, quy tắc thừa kế 1 chiều và thuật toán neo bám nến con.
-
----
-
 ## 📋 JSON Schema Specification
 
 ```json
@@ -54,7 +14,7 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
   "title": "EUR/USD Multi-Timeframe Market Structure",
   "description": "Candles and lines are 100% price-consistent across timeframes.",
 
-  // 1. TIMEFRAME UNITS (Đơn vị tính bằng Giây)
+  // 1. TIMEFRAME UNITS (In seconds)
   "timeframeUnits": {
     "D1": 86400,
     "H4": 14400,
@@ -65,7 +25,7 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
     "M1": 60
   },
 
-  // 2. TIMEFRAME CONVERSIONS (Tỷ lệ chuyển đổi 1 chiều: Khung to -> Khung nhỏ)
+  // 2. TIMEFRAME CONVERSIONS (1-way conversion ratios: Higher -> Lower)
   "timeframeConversions": [
     { "from": "D1", "to": "H4", "ratio": 6 },
     { "from": "H4", "to": "H1", "ratio": 4 },
@@ -75,7 +35,7 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
     { "from": "M2", "to": "M1", "ratio": 2 }
   ],
 
-  // 3. TIMEFRAMES (Chứa nến và các đường vẽ riêng của từng khung)
+  // 3. TIMEFRAMES (Candles and drawings per timeframe)
   "timeframes": {
     "H4": {
       "candles": [
@@ -91,18 +51,18 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
         {
           "id": "h4-ms-leg1",
           "type": "line",
-          "direction": "up", // 'up': Đáy nến 1 -> Đỉnh nến 2
+          "direction": "up",
           "color": "#38bdf8",
           "element": "H4 Bullish Market Structure (HH/HL)",
           "fromTime": 1704067200,
           "toTime": 1704600000,
-          "sourceTimeframe": "H4", // Thừa kế xuống H1 & M15, không hiện trên D1
+          "sourceTimeframe": "H4",
           "stretch": true
         },
         {
           "id": "h4-ms-leg2",
           "type": "line",
-          "direction": "down", // 'down': Đỉnh nến 1 -> Đáy nến 2
+          "direction": "down",
           "color": "#fb7185",
           "element": "H4 Bullish Market Structure (HH/HL)",
           "fromTime": 1704600000,
@@ -113,25 +73,25 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
         {
           "id": "h4-pibo-1",
           "type": "pibo",
-          "fromTime": 1704067200, // Điểm bắt đầu
-          "toTime": 1704600000,   // Điểm kết thúc
-          "fromPrice": 1.071,     // Giá bắt đầu
-          "toPrice": 1.078,       // Giá kết thúc
-          "startLevel": 0,        // Mức bắt đầu
-          "endLevel": 1.618,      // Mức kết thúc (0 -> 1 hoặc 1.618)
+          "fromTime": 1704067200,
+          "toTime": 1704600000,
+          "fromPrice": 1.071,
+          "toPrice": 1.078,
+          "startLevel": 0,
+          "endLevel": 1.618,
           "zones": [
             {
-              "fromLevel": 0.618, // Vùng 0.618 -> 0.8
+              "fromLevel": 0.618,
               "toLevel": 0.8,
-              "color": "red"      // Tô màu đỏ
+              "color": "red"
             }
           ]
         }
       ]
     },
     "H1": {
-      "candles": [ ... ],
-      "drawings": [ ... ]
+      "candles": [],
+      "drawings": []
     }
   },
   "defaultTimeframe": "H4"
@@ -140,34 +100,45 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
 
 ---
 
-## 🚀 Getting Started
+## 🗄️ Cloudflare Database (D1) & Relational Schema
 
-### Development
+Ứng dụng là **Public Viewer (Chỉ Đọc - Read-Only)**, hỗ trợ truy xuất bộ dữ liệu qua **Cloudflare D1** (Database quan hệ SQL) kết hợp với **Cloudflare R2** (Lưu trữ file nhị phân nén đồ thị `.json.gz`).
 
-```bash
-npm run dev
-```
+### 1. Bảng `cases` (Bộ Case Nghiên Cứu / Setup)
 
-### Production Build
+Quản lý thông tin định danh và mô tả tổng quan của từng bộ case:
 
-```bash
-npm run build
-```
+| Cột           | Kiểu               | Mô Tả                                                            |
+| :------------ | :----------------- | :--------------------------------------------------------------- |
+| `id`          | `TEXT PRIMARY KEY` | Mã định danh case (ví dụ: `forex-majors-study`, `eur-usd-setup`) |
+| `name`        | `TEXT NOT NULL`    | Tên nhận diện case (ví dụ: `EUR/USD Market Structure`)           |
+| `title`       | `TEXT`             | Tiêu đề hiển thị chi tiết                                        |
+| `description` | `TEXT`             | Mô tả nội dung nghiên cứu của case                               |
+| `group_name`  | `TEXT`             | Nhóm phân loại (ví dụ: `Forex Majors`, `Breakout Strategies`)    |
+| `created_at`  | `INTEGER`          | Thời điểm tạo (Unix timestamp)                                   |
+| `updated_at`  | `INTEGER`          | Thời điểm cập nhật (Unix timestamp)                              |
 
-### Chạy Tests
+### 2. Bảng `case_items` (Các Trường Hợp Thuộc Case)
 
-```bash
-npm test
-```
+Quản lý danh sách các trường hợp con / kịch bản phân tích thuộc về một case:
 
-### Kiểm tra toàn bộ mã nguồn & chạy Tests
+| Cột           | Kiểu               | Mô Tả                                                       |
+| :------------ | :----------------- | :---------------------------------------------------------- |
+| `id`          | `TEXT PRIMARY KEY` | Mã định danh kịch bản (ví dụ: `eur-usd-scenario-1`)         |
+| `case_id`     | `TEXT NOT NULL`    | Khóa ngoại tham chiếu đến `cases(id)` (ON DELETE CASCADE)   |
+| `name`        | `TEXT NOT NULL`    | Tên trường hợp con (ví dụ: `Scenario 1: Bullish Breakout`)  |
+| `title`       | `TEXT`             | Tiêu đề chi tiết của trường hợp con                         |
+| `description` | `TEXT`             | Mô tả kịch bản                                              |
+| `group_name`  | `TEXT`             | Nhóm con (nếu có)                                           |
+| `order_index` | `INTEGER`          | Thứ tự sắp xếp hiển thị trên thanh điều hướng               |
+| `r2_key`      | `TEXT NOT NULL`    | Khóa đường dẫn file `.json.gz` tương ứng trên Cloudflare R2 |
+| `created_at`  | `INTEGER`          | Thời điểm tạo                                               |
+| `updated_at`  | `INTEGER`          | Thời điểm cập nhật                                          |
 
-```bash
-npm run verify
-```
+DDL khởi tạo có sẵn tại [d1/schema.sql](file:///C:/Users/BINH/Documents/Documents/Tickmint/show-chart/d1/schema.sql).
 
-### Sinh dữ liệu test (.json & .json.gz)
+---
 
-```bash
-python test_data/generate_test_data.py
-```
+## 📖 Deployment Guide & DIY Process
+
+See the complete, step-by-step guide on configuring Cloudflare Pages, GitHub Secrets, Branch Protection, and the operational process for future deployments at: **[Detailed Installation & Deployment Guide (DEPLOYMENT.md)](DEPLOYMENT.md)**

@@ -13,6 +13,13 @@ export default defineConfig({
   server: {
     port: 3000,
     open: false,
+    proxy: {
+      '/api/cloudflare': {
+        target: 'https://api.cloudflare.com/client/v4',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/cloudflare/, ''),
+      },
+    },
     warmup: {
       clientFiles: ['./src/main.tsx', './src/App.tsx'],
     },
