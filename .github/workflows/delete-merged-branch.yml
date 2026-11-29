@@ -1,0 +1,48 @@
+name: Delete Merged Branch
+
+on:
+  pull_request:
+    types:
+      - closed
+
+permissions:
+  contents: write
+
+jobs:
+  delete-branch:
+    name: Delete Merged PR Branch
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != github.event.repository.default_branch &&
+      github.event.pull_request.head.ref != 'main' &&
+      github.event.pull_request.head.ref != 'master'
+    steps:
+      - name: Delete merged branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          ENCODED_REF=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe="/"))' "$HEAD_REF")
+          RESPONSE_FILE=$(mktemp)
+          HTTP_STATUS=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" -X DELETE \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/refs/heads/${ENCODED_REF}")
+          RESPONSE_BODY=$(cat "$RESPONSE_FILE")
+          rm -f "$RESPONSE_FILE"
+
+          if [ "$HTTP_STATUS" = "204" ]; then
+            echo "Deleted branch '$HEAD_REF' successfully."
+            exit 0
+          fi
+
+          if [ "$HTTP_STATUS" = "404" ] || { [ "$HTTP_STATUS" = "422" ] && printf '%s' "$RESPONSE_BODY" | grep -q "Reference does not exist"; }; then
+            echo "Branch '$HEAD_REF' was already deleted (HTTP $HTTP_STATUS)."
+            exit 0
+          fi
+
+          echo "Failed to delete branch '$HEAD_REF' (HTTP $HTTP_STATUS): $RESPONSE_BODY" >&2
+          exit 1
