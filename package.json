@@ -12,7 +12,8 @@
     "format": "prettier --write --cache --cache-strategy content --log-level warn .",
     "verify:rules": "node verify-script/main.mjs",
     "strip:comments": "node verify-script/general/remove-comments.mjs",
-    "test": "vitest run",
+    "prepare:test-data": "node test_data/ensure-test-data.mjs",
+    "test": "npm run prepare:test-data && vitest run",
     "verify": "npm run typecheck && npm run verify:rules && npm run strip:comments && npm run lint && npm run format && npm run test && npm run build",
     "prepare": "husky"
   },

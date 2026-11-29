@@ -21,8 +21,10 @@ Forex Candlestick, Market Structure & POI / Key Level Test Data Generator
 """
 
 import os
+import sys
 import json
 import gzip
+import zlib
 import random
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timezone
@@ -464,7 +466,8 @@ def create_forex_dataset(
     extra_info: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """Builds an aligned 3-timeframe (M5, M2, M1) dataset with clean SMC structure and 5 blocks per TF."""
-    random.seed(hash(pair_name) % 100000)
+    seed = zlib.crc32(pair_name.encode("utf-8")) % 100000
+    random.seed(seed)
     base_start_time = 1791158400
     decimals = 5 if base_price < 20 else 2
 
@@ -476,7 +479,7 @@ def create_forex_dataset(
     m2_candles = aggregate_candles(m1_candles, 2, decimals)  # 600 M2 candles
     m5_candles = aggregate_candles(m1_candles, 5, decimals)  # 240 M5 candles
 
-    rng = random.Random(hash(pair_name) % 100000 + 42)
+    rng = random.Random(seed + 42)
     inject_random_news_and_labels(m1_candles, m2_candles, m5_candles, rng)
 
     pair_slug = pair_name.lower().replace('/', '_')
@@ -1297,6 +1300,14 @@ def save_test_dataset(data: Dict[str, Any], output_dir: str):
 
 def main():
     root_dir = os.path.dirname(os.path.abspath(__file__))
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--output-dir" and i + 1 < len(args):
+            root_dir = os.path.abspath(args[i + 1])
+            break
+        if arg.startswith("--output-dir="):
+            root_dir = os.path.abspath(arg.split("=", 1)[1])
+            break
     cases_config = [
         {
             "pair": "EUR/USD",
