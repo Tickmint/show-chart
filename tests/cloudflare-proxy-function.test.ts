@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { onRequest } from '../functions/api/cloudflare/[[path]].js';
+import {
+  onRequest,
+  resetRateLimitStore,
+  getClientIp,
+} from '../functions/api/cloudflare/[[path]].js';
 
 describe('Cloudflare Pages Proxy Function (/api/cloudflare/*)', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetRateLimitStore();
   });
 
   afterEach(() => {
@@ -134,5 +139,208 @@ describe('Cloudflare Pages Proxy Function (/api/cloudflare/*)', () => {
     });
     expect(tokensRes.status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe('IP Rate Limiting for *.pages.dev', () => {
+    it('should extract client IP accurately from headers', () => {
+      const req1 = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/test',
+        {
+          headers: { 'cf-connecting-ip': '203.0.113.195' },
+        },
+      );
+      expect(getClientIp(req1)).toBe('203.0.113.195');
+
+      const req2 = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/test',
+        {
+          headers: { 'x-real-ip': '198.51.100.42' },
+        },
+      );
+      expect(getClientIp(req2)).toBe('198.51.100.42');
+
+      const req3 = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/test',
+        {
+          headers: { 'x-forwarded-for': '192.0.2.1, 10.0.0.1' },
+        },
+      );
+      expect(getClientIp(req3)).toBe('192.0.2.1');
+
+      const req4 = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/test',
+      );
+      expect(getClientIp(req4)).toBe('unknown');
+    });
+
+    it('should allow requests within limit and attach X-RateLimit headers', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response('data', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+      const req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+        {
+          headers: { 'cf-connecting-ip': '1.2.3.4' },
+        },
+      );
+
+      const res = await onRequest({
+        request: req,
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env: { RATE_LIMIT_MAX_REQUESTS: '5', RATE_LIMIT_WINDOW_SECONDS: '60' },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('X-RateLimit-Limit')).toBe('5');
+      expect(res.headers.get('X-RateLimit-Remaining')).toBe('4');
+      expect(res.headers.get('X-RateLimit-Reset')).toBeDefined();
+    });
+
+    it('should block with HTTP 429 when IP exceeds limit', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response('data', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+      const makeReq = () =>
+        new Request(
+          'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+          {
+            headers: { 'cf-connecting-ip': '1.2.3.4' },
+          },
+        );
+
+      const env = {
+        RATE_LIMIT_MAX_REQUESTS: '2',
+        RATE_LIMIT_WINDOW_SECONDS: '30',
+      };
+
+      const res1 = await onRequest({
+        request: makeReq(),
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env,
+      });
+      expect(res1.status).toBe(200);
+
+      const res2 = await onRequest({
+        request: makeReq(),
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env,
+      });
+      expect(res2.status).toBe(200);
+
+      const res3 = await onRequest({
+        request: makeReq(),
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env,
+      });
+      expect(res3.status).toBe(429);
+      expect(res3.headers.get('Retry-After')).toBeDefined();
+      expect(res3.headers.get('X-RateLimit-Remaining')).toBe('0');
+      const body = await res3.json();
+      expect(body.success).toBe(false);
+      expect(body.errors[0].message).toContain('Rate limit exceeded');
+    });
+
+    it('should isolate rate limits across different client IPs', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response('data', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+      const env = {
+        RATE_LIMIT_MAX_REQUESTS: '1',
+        RATE_LIMIT_WINDOW_SECONDS: '60',
+      };
+
+      const ip1Req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+        { headers: { 'cf-connecting-ip': '10.0.0.1' } },
+      );
+      const ip2Req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+        { headers: { 'cf-connecting-ip': '10.0.0.2' } },
+      );
+
+      const res1 = await onRequest({
+        request: ip1Req,
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env,
+      });
+      expect(res1.status).toBe(200);
+
+      const res1Blocked = await onRequest({
+        request: ip1Req,
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env,
+      });
+      expect(res1Blocked.status).toBe(429);
+
+      const res2 = await onRequest({
+        request: ip2Req,
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+        env,
+      });
+      expect(res2.status).toBe(200);
+    });
+
+    it('should not count OPTIONS preflight requests toward rate limit', async () => {
+      const optionsReq = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+        {
+          method: 'OPTIONS',
+          headers: { 'cf-connecting-ip': '5.5.5.5' },
+        },
+      );
+
+      const env = {
+        RATE_LIMIT_MAX_REQUESTS: '1',
+        RATE_LIMIT_WINDOW_SECONDS: '60',
+      };
+
+      for (let i = 0; i < 5; i++) {
+        const res = await onRequest({
+          request: optionsReq,
+          params: {
+            path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+          },
+          env,
+        });
+        expect(res.status).toBe(204);
+      }
+    });
+
+    it('should default to 20 requests per 60 seconds when env variables are not provided', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response('data', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+      const req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/data.json.gz',
+        {
+          headers: { 'cf-connecting-ip': '9.9.9.9' },
+        },
+      );
+
+      const res = await onRequest({
+        request: req,
+        params: { path: 'accounts/acc-1/r2/buckets/bkt/objects/data.json.gz' },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('X-RateLimit-Limit')).toBe('20');
+      expect(res.headers.get('X-RateLimit-Remaining')).toBe('19');
+    });
   });
 });

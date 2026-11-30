@@ -3,7 +3,7 @@ import { parseTimeframeDuration } from './timeframeService.js';
 
 export function formatDateTime(
   timestamp: number,
-  includeSeconds: boolean = true,
+  includeSeconds: boolean = false,
 ): string {
   if (typeof timestamp !== 'number' || isNaN(timestamp) || timestamp <= 0) {
     return '';
@@ -20,8 +20,8 @@ export function formatDateTime(
   const ss = String(date.getSeconds()).padStart(2, '0');
 
   return includeSeconds
-    ? `${y}-${m}-${d} ${hh}:${mm}:${ss}`
-    : `${y}-${m}-${d} ${hh}:${mm}`;
+    ? `${hh}:${mm}:${ss} ${y}-${m}-${d}`
+    : `${hh}:${mm} ${y}-${m}-${d}`;
 }
 
 export interface ChartTimeRange {
@@ -81,8 +81,8 @@ export function computeChartTimeRange(
     return null;
   }
 
-  const start = formatDateTime(minTime, true);
-  const end = formatDateTime(maxCloseTime, true);
+  const start = formatDateTime(minTime, false);
+  const end = formatDateTime(maxCloseTime, false);
 
   return {
     minTime,

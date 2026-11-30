@@ -5,6 +5,99 @@ export interface PagesContext {
   params: {
     path?: string | string[];
   };
+  env?: Record<string, string | undefined>;
+}
+
+export interface RateLimitRecord {
+  count: number;
+  resetAt: number;
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  resetAt: number;
+  retryAfterSeconds: number;
+}
+
+const ipStore = new Map<string, RateLimitRecord>();
+
+export function resetRateLimitStore(): void {
+  ipStore.clear();
+}
+
+export function getClientIp(request: Request): string {
+  const cfConnectingIp = request.headers.get('cf-connecting-ip');
+  if (cfConnectingIp) {
+    return cfConnectingIp.trim();
+  }
+  const xRealIp = request.headers.get('x-real-ip');
+  if (xRealIp) {
+    return xRealIp.trim();
+  }
+  const xForwardedFor = request.headers.get('x-forwarded-for');
+  if (xForwardedFor) {
+    const firstIp = xForwardedFor.split(',')[0]?.trim();
+    if (firstIp) {
+      return firstIp;
+    }
+  }
+  return 'unknown';
+}
+
+export function checkRateLimit(
+  ip: string,
+  maxRequests: number = 20,
+  windowMs: number = 60_000,
+  now: number = Date.now(),
+): RateLimitResult {
+  if (ipStore.size > 10_000) {
+    for (const [key, record] of ipStore.entries()) {
+      if (record.resetAt <= now) {
+        ipStore.delete(key);
+      }
+    }
+  }
+
+  const current = ipStore.get(ip);
+  if (!current || current.resetAt <= now) {
+    const record: RateLimitRecord = {
+      count: 1,
+      resetAt: now + windowMs,
+    };
+    ipStore.set(ip, record);
+    return {
+      allowed: true,
+      limit: maxRequests,
+      remaining: Math.max(0, maxRequests - 1),
+      resetAt: record.resetAt,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  if (current.count >= maxRequests) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((current.resetAt - now) / 1000),
+    );
+    return {
+      allowed: false,
+      limit: maxRequests,
+      remaining: 0,
+      resetAt: current.resetAt,
+      retryAfterSeconds,
+    };
+  }
+
+  current.count += 1;
+  return {
+    allowed: true,
+    limit: maxRequests,
+    remaining: Math.max(0, maxRequests - current.count),
+    resetAt: current.resetAt,
+    retryAfterSeconds: 0,
+  };
 }
 
 function buildCorsHeaders(): HeadersInit {
@@ -12,6 +105,8 @@ function buildCorsHeaders(): HeadersInit {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept',
+    'Access-Control-Expose-Headers':
+      'Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset',
   };
 }
 
@@ -23,7 +118,7 @@ function normalizePathParam(pathParam: string | string[] | undefined): string {
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {
-  const { request, params } = context;
+  const { request, params, env } = context;
   const method = request.method.toUpperCase();
 
   if (method === 'OPTIONS') {
@@ -31,6 +126,36 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       status: 204,
       headers: buildCorsHeaders(),
     });
+  }
+
+  const clientIp = getClientIp(request);
+  const maxRequests = Number(env?.RATE_LIMIT_MAX_REQUESTS) || 20;
+  const windowSeconds = Number(env?.RATE_LIMIT_WINDOW_SECONDS) || 60;
+  const rateLimit = checkRateLimit(clientIp, maxRequests, windowSeconds * 1000);
+
+  if (!rateLimit.allowed) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        errors: [
+          {
+            message:
+              'Rate limit exceeded. Too many requests, please try again later.',
+          },
+        ],
+      }),
+      {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json',
+          'Retry-After': String(rateLimit.retryAfterSeconds),
+          'X-RateLimit-Limit': String(rateLimit.limit),
+          'X-RateLimit-Remaining': '0',
+          'X-RateLimit-Reset': String(Math.ceil(rateLimit.resetAt / 1000)),
+          ...buildCorsHeaders(),
+        },
+      },
+    );
   }
 
   const pathSegments = normalizePathParam(params.path).replace(/^\/+/, '');
@@ -51,6 +176,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         status: 403,
         headers: {
           'Content-Type': 'application/json',
+          'X-RateLimit-Limit': String(rateLimit.limit),
+          'X-RateLimit-Remaining': String(rateLimit.remaining),
+          'X-RateLimit-Reset': String(Math.ceil(rateLimit.resetAt / 1000)),
           ...buildCorsHeaders(),
         },
       },
@@ -82,6 +210,17 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   const responseHeaders = new Headers(upstreamResponse.headers);
   responseHeaders.delete('set-cookie');
+  responseHeaders.set('X-RateLimit-Limit', String(rateLimit.limit));
+  responseHeaders.set('X-RateLimit-Remaining', String(rateLimit.remaining));
+  responseHeaders.set(
+    'X-RateLimit-Reset',
+    String(Math.ceil(rateLimit.resetAt / 1000)),
+  );
+
+  const corsHeaders = buildCorsHeaders() as Record<string, string>;
+  for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
+    responseHeaders.set(headerName, headerValue);
+  }
 
   return new Response(upstreamResponse.body, {
     status: upstreamResponse.status,

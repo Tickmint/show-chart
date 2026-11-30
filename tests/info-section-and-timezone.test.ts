@@ -16,16 +16,21 @@ const root = path.resolve(__dirname, '..');
 
 describe('Chart Info Section & Timezone Verification', () => {
   describe('Test 1: formatDateTime in Local Time without GMT', () => {
-    it('should format timestamp in local timezone cleanly without GMT tags', () => {
+    it('should format timestamp with minute/hour first and omit seconds by default', () => {
       const ts = 1791158400;
-      const formatted = formatDateTime(ts, true);
-      expect(formatted).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-      expect(formatted).not.toContain('GMT');
-      expect(formatted).not.toContain('UTC');
+      const formattedWithSeconds = formatDateTime(ts, true);
+      expect(formattedWithSeconds).toMatch(
+        /^\d{2}:\d{2}:\d{2} \d{4}-\d{2}-\d{2}$/,
+      );
+      expect(formattedWithSeconds).not.toContain('GMT');
+      expect(formattedWithSeconds).not.toContain('UTC');
 
       const formattedNoSeconds = formatDateTime(ts, false);
-      expect(formattedNoSeconds).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+      expect(formattedNoSeconds).toMatch(/^\d{2}:\d{2} \d{4}-\d{2}-\d{2}$/);
       expect(formattedNoSeconds).not.toContain('GMT');
+
+      const formattedDefault = formatDateTime(ts);
+      expect(formattedDefault).toBe(formattedNoSeconds);
     });
 
     it('should handle invalid timestamps safely', () => {
@@ -93,7 +98,7 @@ describe('Chart Info Section & Timezone Verification', () => {
       expect(entries.length).toBe(1);
       expect(entries[0]?.key).toBe('Time Range');
       expect(entries[0]?.value).toMatch(
-        /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+        /^\d{2}:\d{2} \d{4}-\d{2}-\d{2} - \d{2}:\d{2} \d{4}-\d{2}-\d{2}$/,
       );
       expect(entries[0]?.value).not.toContain('GMT');
     });
@@ -207,6 +212,51 @@ describe('Chart Info Section & Timezone Verification', () => {
       expect(source).toContain('onMouseEnter');
       expect(source).toContain('onMouseLeave');
       expect(source).toContain('right-0');
+    });
+  });
+
+  describe('Test 6: Formats Time Range omitting seconds and with minute/hour placed before date', () => {
+    it('should format range as HH:mm YYYY-MM-DD - HH:mm YYYY-MM-DD without seconds', () => {
+      const date1 = new Date(2026, 9, 5, 7, 0, 0);
+      const ts1 = Math.floor(date1.getTime() / 1000);
+
+      const date2 = new Date(2026, 9, 6, 3, 0, 0);
+      const ts2 = Math.floor(date2.getTime() / 1000);
+
+      const mockData: ForexChartData = {
+        symbol: 'EUR/USD',
+        timeframes: {
+          H1: {
+            candles: [
+              { time: ts1, open: 1.1, high: 1.2, low: 1.0, close: 1.15 },
+
+              {
+                time: ts2 - 3600,
+                open: 1.15,
+                high: 1.25,
+                low: 1.1,
+                close: 1.2,
+              },
+            ],
+          },
+        },
+        timeframeUnits: {
+          H1: 3600,
+        },
+      };
+
+      const range = computeChartTimeRange(
+        mockData.timeframes,
+        mockData.timeframeUnits,
+      );
+      expect(range).not.toBeNull();
+      expect(range?.start).toBe('07:00 2026-10-05');
+      expect(range?.end).toBe('03:00 2026-10-06');
+      expect(range?.range).toBe('07:00 2026-10-05 - 03:00 2026-10-06');
+
+      const entries = getStandardizedInfoEntries(mockData);
+      expect(entries[0]?.key).toBe('Time Range');
+      expect(entries[0]?.value).toBe('07:00 2026-10-05 - 03:00 2026-10-06');
     });
   });
 });

@@ -13,7 +13,10 @@ Tài liệu này cung cấp toàn bộ quy trình thiết lập từ A đến Z 
    - 2.3. [Tạo API Token Đọc Dữ Liệu (R2 & D1 Read)](#23-tạo-api-token-đọc-dữ-liệu-r2--d1-read)
    - 2.4. [Tạo Token Deploy Cloudflare Pages](#24-tạo-token-deploy-cloudflare-pages)
 3. [Cấu Hình GitHub Secrets & File .env](#3-cấu-hình-github-secrets--file-env)
-4. [Cơ Chế Điều Hướng & Đa Kịch Bản (Multi-Scenario)](#4-cơ-chế-điều-hướng--đa-kịch-bản-multi-scenario)
+4. [Rate Limiting Theo IP Cho Subdomain *.pages.dev (Tích Hợp Sẵn Trong Code)](#4-rate-limiting-theo-ip-cho-subdomain-pagesdev-tích-hợp-sẵn-trong-code)
+   - 4.1. [Cơ Chế Hoạt Động Trong Mã Nguồn](#41-cơ-chế-hoạt-động-trong-mã-nguồn)
+   - 4.2. [Tùy Chỉnh Ngưỡng Rate Limit Trên Cloudflare Pages Dashboard](#42-tùy-chỉnh-ngưỡng-rate-limit-trên-cloudflare-pages-dashboard)
+   - 4.3. [Cơ Chế Bảo Vệ D1 Database & R2 Storage (D1 & R2 Rate Limiting)](#43-cơ-chế-bảo-vệ-d1-database--r2-storage-d1--r2-rate-limiting)
 5. [Quy Trình Vận Hành & CI/CD](#5-quy-trình-vận-hành--cicd)
 
 ---
@@ -88,3 +91,54 @@ Sao chép mã này vào biến `VITE_CLOUDFLARE_D1_DATABASE_ID` trong file `.env
 | `VITE_CLOUDFLARE_API_TOKEN`        | API Token quyền R2 Read & D1 Read (Bước 2.3) |
 | `VITE_CLOUDFLARE_R2_BUCKET_NAME`   | Tên bucket R2, mặc định `tickmint-case-data` |
 | `VITE_CLOUDFLARE_D1_DATABASE_ID`   | Database ID của Cloudflare D1 (Bước 2.2)     |
+
+---
+
+## 4. Rate Limiting Theo IP Cho Subdomain *.pages.dev
+
+Hệ thống bảo vệ toàn bộ API proxy (`/api/cloudflare/*` - nơi truy vấn D1 Database và đọc nến từ R2 Storage) bằng thuật toán Rate Limiting theo địa chỉ IP.
+Bạn có thể thay đổi số lượng request tối đa hoặc thời gian giới hạn mà không cần sửa code, trực tiếp tại màn hình **`Workers & Pages > tickmint > Settings`**:
+
+1. Vào **Workers & Pages** ➔ chọn dự án **`tickmint`** ➔ chọn tab **`Settings`**.
+2. Tìm đến mục **`Variables and secrets`** ➔ bấm nút **`+ Add`** (hoặc nhấn nút Edit nếu đã có).
+3. Thêm các biến môi trường tùy chỉnh:
+
+| Tên Biến Môi Trường (Variable Name) | Kiểu (Type) | Giá Trị Mặc Định | Mô Tả Ý Nghĩa                                                             |
+| :---------------------------------- | :---------- | :--------------- | :------------------------------------------------------------------------ |
+| `RATE_LIMIT_MAX_REQUESTS`           | Plaintext   | `20`             | Số lượng request tối đa cho phép từ 1 địa chỉ IP trong 1 khung thời gian. |
+| `RATE_LIMIT_WINDOW_SECONDS`         | Plaintext   | `60`             | Độ dài khung thời gian tính bằng giây (ví dụ: `60` cho 1 phút).           |
+
+4. Bấm **Save and deploy** (hoặc lưu lại). Ở lượt deploy tiếp theo hoặc request kế tiếp, Pages Functions sẽ tự động áp dụng thông số mới.
+
+---
+
+### 4.3. Cơ Chế Bảo Vệ D1 Database & R2 Storage (D1 & R2 Rate Limiting)
+
+Nhiều người dùng băn khoăn: _Hạn ngạch 20 request/phút có áp dụng cho R2 và D1 không? Có phải vào web thành công xong thì R2 và D1 vào không giới hạn?_
+
+👉 **Cơ chế thực tế**:
+
+1. **Bảo vệ toàn diện D1 và R2**:
+   - Toàn bộ thao tác truy vấn D1 (`POST /api/cloudflare/.../d1/database/.../query`) và đọc dữ liệu nến từ R2 (`GET /api/cloudflare/.../r2/buckets/.../objects/...`) **đều bắt buộc đi qua Pages Functions** (`/api/cloudflare/*`).
+   - Do đó, **Rate Limit 20 request/phút áp dụng trực tiếp lên mọi lượt gọi vào D1 và R2**.
+2. **Không có chuyện "vào web xong thì R2/D1 không giới hạn"**:
+   - Dù người dùng đã tải trang web xong, mỗi lần ứng dụng lấy danh sách case từ D1 hoặc tải file nến `.json.gz` từ R2, request đó **đều bị tính vào hạn ngạch 20 request/phút của IP đó**. Nếu vượt quá 20 request, các lượt gọi D1/R2 tiếp theo sẽ lập tức bị chặn với mã `429 Too Many Requests`.
+3. **Tối ưu trải nghiệm xem Chart**:
+   - Khi xem một kịch bản nến, ứng dụng chỉ tốn 1 request D1 (lấy metadata) + 1 request R2 (tải file nến nén `.json.gz`).
+   - Việc chuyển đổi giữa các khung thời gian (`D1`, `H4`, `H1`, `M15`, `M5`, `M2`) được tính toán 100% tại Client (trình duyệt) trên dữ liệu đã tải trong RAM, **hoàn toàn không gửi thêm request nào về D1 hay R2**.
+   - Do đó, hạn mức 20 request/phút cho phép một người dùng xem và chuyển đổi tới **10 case khác nhau trong 1 phút** mà không hề bị nghẽn!
+4. **Chống gọi API thuần (Scraper / Postman / cURL)**:
+   - Vì API proxy `/api/cloudflare/*` là đường dẫn duy nhất để truy cập dữ liệu, bất kỳ ai cố tình gửi request thuần từ bên ngoài (không qua web) cũng đều bị chặn chặt chẽ ở ngưỡng 20 request/phút/IP.
+
+---
+
+## 5. Quy Trình Vận Hành & CI/CD
+
+Dự án đã được tự động hóa hoàn toàn với GitHub Actions:
+
+1. **Pull Request (PR Check)**:
+   - Khi có PR mở vào nhánh `main`, workflow `.github/workflows/pr-check.yml` sẽ tự động chạy toàn bộ quy trình kiểm thử `npm run verify` (typecheck, lint, rules verify, unit tests, build).
+2. **Tự Động Build & Deploy (Production)**:
+   - Khi PR được merge vào nhánh `main`, workflow `.github/workflows/deploy.yml` sẽ tự động build và xuất bản bản mới lên Cloudflare Pages thông qua `wrangler-action`.
+3. **Tự Động Xóa Nhánh Đã Merge**:
+   - Workflow `.github/workflows/delete-merged-branch.yml` sẽ tự động dọn dẹp nhánh tính năng sau khi PR đã merge thành công vào `main`.

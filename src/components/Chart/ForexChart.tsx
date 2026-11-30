@@ -444,7 +444,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         },
         localization: {
           timeFormatter: (time: number) => {
-            return formatDateTime(time, true);
+            return formatDateTime(time, false);
           },
         },
         timeScale: {
