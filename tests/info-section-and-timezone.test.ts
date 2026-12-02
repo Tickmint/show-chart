@@ -263,38 +263,61 @@ describe('Chart Info Section & Timezone Verification', () => {
   });
 
   describe('formatChartPrice', () => {
-    it('should keep at least 2 decimal places including .00 and .10', () => {
+    it('should preserve fixed decimal places matching the specified precision', () => {
       expect(formatChartPrice(2678)).toBe('2678.00');
       expect(formatChartPrice(2670)).toBe('2670.00');
       expect(formatChartPrice(1.0)).toBe('1.00');
       expect(formatChartPrice(1.1)).toBe('1.10');
       expect(formatChartPrice(2645.28)).toBe('2645.28');
-      expect(formatChartPrice(2632.75)).toBe('2632.75');
+      expect(formatChartPrice(1.085, 5)).toBe('1.08500');
+      expect(formatChartPrice(1.08, 6)).toBe('1.080000');
+      expect(formatChartPrice(1.074931, 6)).toBe('1.074931');
+      expect(formatChartPrice(100, 0)).toBe('100');
+      expect(formatChartPrice(0.00001234, 8)).toBe('0.00001234');
     });
 
-    it('should strip trailing zeros from the 3rd decimal place onward', () => {
-      expect(formatChartPrice(1.085)).toBe('1.085');
-      expect(formatChartPrice(1.0854)).toBe('1.0854');
-      expect(formatChartPrice(1.08543)).toBe('1.08543');
-      expect(formatChartPrice(0.00001)).toBe('0.00001');
+    it('should support optional minDecimals smaller than decimals', () => {
+      expect(formatChartPrice(1.085, 5, 2)).toBe('1.085');
+      expect(formatChartPrice(1.0854, 5, 2)).toBe('1.0854');
+      expect(formatChartPrice(1.08543, 5, 2)).toBe('1.08543');
+      expect(formatChartPrice(1.1, 5, 2)).toBe('1.10');
     });
 
     it('should clean floating-point noise', () => {
-      expect(formatChartPrice(2645.2800000000002)).toBe('2645.28');
-      expect(formatChartPrice(2678.0000000000005)).toBe('2678.00');
+      expect(formatChartPrice(2645.2800000000002, 2)).toBe('2645.28');
+      expect(formatChartPrice(2678.0000000000005, 2)).toBe('2678.00');
     });
 
     it('should handle zero, negative zero, and non-finite inputs', () => {
       expect(formatChartPrice(0)).toBe('0.00');
       expect(formatChartPrice(-0)).toBe('0.00');
-      expect(formatChartPrice(-0.0000001)).toBe('0.00');
+      expect(formatChartPrice(-0, 0)).toBe('0');
+      expect(formatChartPrice(-0.0000001, 5)).toBe('0.00000');
+      expect(formatChartPrice(-0.0000001, 0)).toBe('0');
       expect(formatChartPrice(Number.NaN)).toBe('');
       expect(formatChartPrice(Number.POSITIVE_INFINITY)).toBe('');
     });
   });
 
   describe('detectPricePrecision', () => {
-    it('should return 2 for 2-decimal instruments like BTC and Gold', () => {
+    it('should return 0 for empty or whole-number candles', () => {
+      expect(detectPricePrecision([])).toBe(0);
+      expect(
+        detectPricePrecision([
+          { time: 1700000000, open: 100, high: 110, low: 95, close: 105 },
+        ]),
+      ).toBe(0);
+    });
+
+    it('should return 1 for 1-decimal candles', () => {
+      expect(
+        detectPricePrecision([
+          { time: 1700000000, open: 100.5, high: 101, low: 99.5, close: 100 },
+        ]),
+      ).toBe(1);
+    });
+
+    it('should return 2 for 2-decimal instruments like BTC and Gold including FP noise', () => {
       expect(
         detectPricePrecision([
           {
@@ -306,7 +329,7 @@ describe('Chart Info Section & Timezone Verification', () => {
           },
           {
             time: 1700000300,
-            open: 2645.28,
+            open: 2645.2800000000002,
             high: 2650,
             low: 2632.75,
             close: 2640,
@@ -315,7 +338,7 @@ describe('Chart Info Section & Timezone Verification', () => {
       ).toBe(2);
     });
 
-    it('should return 3 for 3-decimal JPY pairs', () => {
+    it('should return 3 for 3-decimal JPY pairs and ignore trailing zeros', () => {
       expect(
         detectPricePrecision([
           {
@@ -324,6 +347,13 @@ describe('Chart Info Section & Timezone Verification', () => {
             high: 150.5,
             low: 150.1,
             close: 150.25,
+          },
+          {
+            time: 1700000300,
+            open: 1.085,
+            high: 1.09,
+            low: 1.08,
+            close: 1.085,
           },
         ]),
       ).toBe(3);
@@ -343,13 +373,40 @@ describe('Chart Info Section & Timezone Verification', () => {
       ).toBe(5);
     });
 
-    it('should return minDecimals (2) for empty or whole-number candles', () => {
-      expect(detectPricePrecision([])).toBe(2);
+    it('should return 6 for 6-decimal candles and 8 for 8-decimal candles', () => {
       expect(
         detectPricePrecision([
-          { time: 1700000000, open: 100, high: 110, low: 95, close: 105 },
+          {
+            time: 1700000000,
+            open: 1.074931,
+            high: 1.0855,
+            low: 1.0725,
+            close: 1.08,
+          },
         ]),
-      ).toBe(2);
+      ).toBe(6);
+      expect(
+        detectPricePrecision([
+          {
+            time: 1700000000,
+            open: 0.001234,
+            high: 0.0013,
+            low: 0.0012,
+            close: 0.00125,
+          },
+        ]),
+      ).toBe(6);
+      expect(
+        detectPricePrecision([
+          {
+            time: 1700000000,
+            open: 0.00001234,
+            high: 0.000013,
+            low: 0.000012,
+            close: 0.0000125,
+          },
+        ]),
+      ).toBe(8);
     });
   });
 });

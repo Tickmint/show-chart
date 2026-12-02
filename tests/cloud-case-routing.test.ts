@@ -474,5 +474,103 @@ describe('Cloud Case Routing and Remote Fetch Service', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(result.symbol).toBe('NEW/USD');
     });
+
+    it('should isolate memory and Browser Cache API entries when different IDs share the same r2Key', async () => {
+      const store = new Map<string, Response>();
+      const mockCache: Cache = {
+        match: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          const hit = store.get(key);
+          return hit ? hit.clone() : undefined;
+        }),
+        put: vi.fn(async (req: RequestInfo | URL, res: Response) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          store.set(key, res.clone());
+        }),
+        delete: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          return store.delete(key);
+        }),
+        add: vi.fn(),
+        addAll: vi.fn(),
+        keys: vi.fn(async () => []),
+        matchAll: vi.fn(async () => []),
+      };
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          open: vi.fn(async () => mockCache),
+          delete: vi.fn(async () => {
+            store.clear();
+            return true;
+          }),
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      const validCandle = {
+        time: 1700000000,
+        open: 1.08,
+        high: 1.09,
+        low: 1.07,
+        close: 1.085,
+      };
+      const payloadA = pako.gzip(
+        JSON.stringify({
+          symbol: 'EUR/USD',
+          title: 'Case A',
+          timeframes: { H1: { candles: [validCandle], drawings: [] } },
+        }),
+      );
+      const payloadB = pako.gzip(
+        JSON.stringify({
+          symbol: 'GBP/USD',
+          title: 'Case B',
+          timeframes: { H1: { candles: [validCandle], drawings: [] } },
+        }),
+      );
+
+      let fetchCount = 0;
+      const fetchMock = vi.fn(async () => {
+        fetchCount++;
+        const payload = fetchCount === 1 ? payloadA : payloadB;
+        return new Response(payload.buffer as ArrayBuffer, {
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/gzip' }),
+        });
+      });
+      globalThis.fetch = fetchMock;
+
+      const first = await fetchR2ChartData(
+        'cases-data/shared.json.gz',
+        undefined,
+        'case-1::item-a',
+      );
+      const second = await fetchR2ChartData(
+        'cases-data/shared.json.gz',
+        undefined,
+        'case-2::item-b',
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(store.size).toBe(2);
+      expect(first.symbol).toBe('EUR/USD');
+      expect(second.symbol).toBe('GBP/USD');
+
+      const firstCached = await fetchR2ChartData(
+        'cases-data/shared.json.gz',
+        undefined,
+        'case-1::item-a',
+      );
+      const secondCached = await fetchR2ChartData(
+        'cases-data/shared.json.gz',
+        undefined,
+        'case-2::item-b',
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(firstCached.symbol).toBe('EUR/USD');
+      expect(secondCached.symbol).toBe('GBP/USD');
+    });
   });
 });

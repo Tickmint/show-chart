@@ -3,36 +3,40 @@ import { parseTimeframeDuration } from './timeframeService.js';
 
 export function formatChartPrice(
   price: number,
-  maxDecimals: number = 5,
-  minDecimals: number = 2,
+  decimals: number = 2,
+  minDecimals: number = decimals,
 ): string {
   if (!Number.isFinite(price)) {
     return '';
   }
-  const fixed = price.toFixed(maxDecimals);
+  const safeMax = Math.max(0, Math.min(20, Math.trunc(decimals)));
+  const safeMin = Math.max(0, Math.min(safeMax, Math.trunc(minDecimals)));
+  const fixed = price.toFixed(safeMax);
   const dotIdx = fixed.indexOf('.');
   if (dotIdx === -1) {
     return fixed === '-0' ? '0' : fixed;
   }
   const intPart = fixed.slice(0, dotIdx);
   const decPart = fixed.slice(dotIdx + 1);
-  const minPart = decPart.slice(0, minDecimals);
-  const extraPart = decPart.slice(minDecimals).replace(/0+$/, '');
-  const result = `${intPart}.${minPart}${extraPart}`;
-  return /^-0\.0+$/.test(result) ? result.slice(1) : result;
+  const minPart = decPart.slice(0, safeMin);
+  const extraPart = decPart.slice(safeMin).replace(/0+$/, '');
+  const fracPart = `${minPart}${extraPart}`;
+  const result = fracPart.length > 0 ? `${intPart}.${fracPart}` : intPart;
+  return /^-0(\.0+)?$/.test(result) ? result.slice(1) : result;
 }
 
 export function detectPricePrecision(
   candles: Candle[],
-  minDecimals: number = 2,
-  maxDecimals: number = 5,
+  minDecimals: number = 0,
+  maxDecimals: number = 10,
 ): number {
   let detected = minDecimals;
   for (const c of candles) {
     const prices = [c.open, c.high, c.low, c.close];
     for (const val of prices) {
       if (typeof val !== 'number' || !Number.isFinite(val)) continue;
-      const fixed = val.toFixed(maxDecimals);
+      const normalized = Number(val.toPrecision(12));
+      const fixed = normalized.toFixed(maxDecimals);
       const dotIdx = fixed.indexOf('.');
       if (dotIdx === -1) continue;
       const frac = fixed.slice(dotIdx + 1).replace(/0+$/, '');

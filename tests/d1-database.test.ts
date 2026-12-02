@@ -5,7 +5,10 @@ import {
   fetchCaseWithItemsFromD1,
   fetchAllCasesFromD1,
 } from '../src/utils/d1DatabaseService.js';
-import { fetchCaseBundle } from '../src/utils/cloudCaseService.js';
+import {
+  fetchCaseBundle,
+  fetchCaseManifest,
+} from '../src/utils/cloudCaseService.js';
 
 describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () => {
   const originalFetch = globalThis.fetch;
@@ -173,7 +176,9 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       expect(res?.name).toBe('Forex Majors Study');
       expect(res?.items.length).toBe(2);
       expect(res?.items[0]?.id).toBe('item-1');
+      expect(res?.items[0]?.title).toBe('EUR/USD Scenario');
       expect(res?.items[1]?.id).toBe('item-2');
+      expect(res?.items[1]?.title).toBe('GBP/USD Scenario');
     });
 
     it('should return null if case is not found in D1', async () => {
@@ -402,6 +407,70 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
       expect(res?.items[0]?.group_name).toBeNull();
       expect(res?.items[1]?.id).toBe('item-grouped-1');
       expect(res?.items[1]?.group_name).toBe('Forex Majors');
+    });
+
+    it('should select ci.title from case_items and return item titles in fetchCaseManifest without fetching R2', async () => {
+      const executedSqls: string[] = [];
+      globalThis.fetch = vi
+        .fn()
+        .mockImplementation(async (_url: string, opts: RequestInit) => {
+          const parsed = JSON.parse(opts.body as string) as { sql: string };
+          executedSqls.push(parsed.sql);
+          if (parsed.sql.includes('FROM cases WHERE id = ?')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                success: true,
+                result: [
+                  {
+                    success: true,
+                    results: [{ id: 'case_1', name: 'Parent Case' }],
+                  },
+                ],
+              }),
+            };
+          }
+          if (
+            parsed.sql.includes('FROM case_items ci LEFT JOIN case_groups cg')
+          ) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                success: true,
+                result: [
+                  {
+                    success: true,
+                    results: [
+                      {
+                        id: 'item_uuid_1',
+                        case_id: 'case_1',
+                        group_id: null,
+                        title: 'London Breakout Setup',
+                        r2_key: 'cases-data/london.json.gz',
+                        group_name: null,
+                      },
+                    ],
+                  },
+                ],
+              }),
+            };
+          }
+          return { ok: false, status: 400 };
+        });
+
+      const manifest = await fetchCaseManifest('case_1', {
+        accountId: 'acc-123',
+        d1DatabaseId: 'db-456',
+        apiToken: 'token-xyz',
+      });
+
+      expect(executedSqls.some((sql) => sql.includes('ci.title'))).toBe(true);
+      expect(manifest).toHaveLength(1);
+      expect(manifest[0]?.id).toBe('item_uuid_1');
+      expect(manifest[0]?.title).toBe('London Breakout Setup');
+      expect(manifest[0]?.caseName).toBe('Parent Case');
     });
 
     it('should resolve parent case when accessed by individual item id', async () => {

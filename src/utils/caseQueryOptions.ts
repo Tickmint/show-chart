@@ -43,7 +43,12 @@ export function caseItemQueryOptions(
   customConfig?: Partial<CloudflareConfig>,
 ) {
   return queryOptions({
-    queryKey: ['case-item', item?.r2Key ?? ''] as const,
+    queryKey: [
+      'case-item',
+      item?.caseId ?? '',
+      item?.id ?? '',
+      item?.r2Key ?? '',
+    ] as const,
     queryFn: () => {
       if (!item) {
         throw new Error('Case item cannot be empty');

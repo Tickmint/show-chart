@@ -99,7 +99,7 @@ export const App: React.FC = () => {
   const activeManifestItem = cases[currentCaseIndex] ?? null;
   const activeCaseQuery = useQuery(caseItemQueryOptions(activeManifestItem));
   const activeCase = activeCaseQuery.data ?? activeManifestItem;
-  const activeCaseKey = `${currentCaseId ?? ''}::${activeManifestItem?.r2Key ?? ''}`;
+  const activeCaseKey = `${currentCaseId ?? ''}::${activeManifestItem?.id ?? ''}::${activeManifestItem?.r2Key ?? ''}`;
 
   const chartData = useMemo(
     () => activeCaseQuery.data?.data ?? EMPTY_CHART_DATA,

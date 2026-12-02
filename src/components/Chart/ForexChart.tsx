@@ -756,10 +756,11 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
     useEffect(() => {
       if (!candlestickSeriesRef.current || candles.length === 0) return;
 
-      const precision = detectPricePrecision(candles, 2, 5);
-      const minMove = Number((10 ** -precision).toFixed(precision));
+      const precision = detectPricePrecision(candles);
+      const minMove =
+        precision === 0 ? 1 : Number((10 ** -precision).toFixed(precision));
       const priceFormatter = (price: number) =>
-        formatChartPrice(price, precision, 2);
+        formatChartPrice(price, precision);
       chartRef.current?.applyOptions({
         localization: { priceFormatter },
       });

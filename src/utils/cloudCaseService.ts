@@ -24,8 +24,28 @@ export async function clearR2ChartCache(): Promise<void> {
   } catch {}
 }
 
-function buildR2CacheUrl(bucket: string, cleanKey: string): string {
+function buildR2CacheUrl(
+  bucket: string,
+  cleanKey: string,
+  cacheScopeId?: string,
+): string {
+  const cleanScopeId = cacheScopeId?.trim();
+  if (cleanScopeId) {
+    return `https://r2-cache.local/${encodeURIComponent(bucket || 'default')}/${encodeURIComponent(cleanScopeId)}/${encodeURIComponent(cleanKey)}`;
+  }
   return `https://r2-cache.local/${encodeURIComponent(bucket || 'default')}/${encodeURIComponent(cleanKey)}`;
+}
+
+function buildCaseItemCacheScopeId(
+  itemId?: string,
+  caseId?: string,
+): string | undefined {
+  const cleanItemId = itemId?.trim() || '';
+  const cleanCaseId = caseId?.trim() || '';
+  if (cleanCaseId && cleanItemId) {
+    return `${cleanCaseId}::${cleanItemId}`;
+  }
+  return cleanItemId || cleanCaseId || undefined;
 }
 
 async function parseChartPayload(
@@ -54,6 +74,7 @@ export interface RemoteCaseResponse {
 
 export interface CaseManifestItem {
   id: string;
+  caseId?: string;
   name: string;
   title?: string;
   caseName?: string;
@@ -147,6 +168,7 @@ function stripChartExtension(key: string): string {
 export async function fetchR2ChartData(
   r2Key: string,
   customConfig?: Partial<CloudflareConfig>,
+  cacheScopeId?: string,
 ): Promise<ForexChartData> {
   const cleanKey = r2Key.trim().replace(/^\/+/, '');
   if (!cleanKey) {
@@ -155,7 +177,7 @@ export async function fetchR2ChartData(
 
   const baseConfig = getCloudflareConfig();
   const config = { ...baseConfig, ...customConfig };
-  const cacheUrl = buildR2CacheUrl(config.r2Bucket, cleanKey);
+  const cacheUrl = buildR2CacheUrl(config.r2Bucket, cleanKey, cacheScopeId);
 
   const memEntry = memoryChartCache.get(cacheUrl);
   if (memEntry) {
@@ -333,7 +355,7 @@ export async function fetchRemoteCase(
     throw new Error('Case ID cannot be empty');
   }
 
-  const data = await fetchR2ChartData(cleanId, customConfig);
+  const data = await fetchR2ChartData(cleanId, customConfig, cleanId);
 
   const rawData = data as unknown as Record<string, unknown>;
   const title =
@@ -371,7 +393,15 @@ export async function fetchCaseBundle(
       const results = await Promise.all(
         d1Case.items.map(async (item): Promise<ChartCase | null> => {
           try {
-            const chartData = await fetchR2ChartData(item.r2_key, customConfig);
+            const cacheScopeId = buildCaseItemCacheScopeId(
+              item.id,
+              item.case_id || d1Case.id || cleanId,
+            );
+            const chartData = await fetchR2ChartData(
+              item.r2_key,
+              customConfig,
+              cacheScopeId,
+            );
             const rawData = chartData as unknown as Record<string, unknown>;
             const chartTitle =
               (typeof chartData.title === 'string' && chartData.title.trim()) ||
@@ -457,6 +487,7 @@ export async function fetchCaseManifest(
       const wholeCaseName = d1Case.title || d1Case.name || undefined;
       return d1Case.items.map((item) => ({
         id: item.id,
+        caseId: item.case_id || d1Case.id || cleanId,
         name: item.name || d1Case.name || item.id,
         title: item.title || undefined,
         caseName: wholeCaseName,
@@ -493,7 +524,12 @@ export async function fetchCaseItemData(
   item: CaseManifestItem,
   customConfig?: Partial<CloudflareConfig>,
 ): Promise<ChartCase> {
-  const chartData = await fetchR2ChartData(item.r2Key, customConfig);
+  const cacheScopeId = buildCaseItemCacheScopeId(item.id, item.caseId);
+  const chartData = await fetchR2ChartData(
+    item.r2Key,
+    customConfig,
+    cacheScopeId,
+  );
   const rawData = chartData as unknown as Record<string, unknown>;
   const chartTitle =
     (typeof chartData.title === 'string' && chartData.title.trim()) ||

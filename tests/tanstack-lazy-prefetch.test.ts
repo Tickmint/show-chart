@@ -229,4 +229,54 @@ describe('TanStack Query lazy case loading and n+1 prefetch', () => {
     expect(loaded.title).toBe('Solo Trade');
     expect(loaded.data.timeframes.M5?.candles).toHaveLength(1);
   });
+
+  it('keeps TanStack Query and R2 cache entries separate for items with different IDs sharing the same r2Key', async () => {
+    const itemA = {
+      id: 'item-a',
+      caseId: 'case-1',
+      name: 'Alpha',
+      title: 'Alpha Setup',
+      r2Key: 'cases-data/shared.json.gz',
+    };
+    const itemB = {
+      id: 'item-b',
+      caseId: 'case-2',
+      name: 'Beta',
+      title: 'Beta Setup',
+      r2Key: 'cases-data/shared.json.gz',
+    };
+
+    const optA = caseItemQueryOptions(itemA, TEST_CF_CONFIG);
+    const optB = caseItemQueryOptions(itemB, TEST_CF_CONFIG);
+    expect(optA.queryKey).not.toEqual(optB.queryKey);
+
+    let fetchCount = 0;
+    const fetchMock = vi.fn(async () => {
+      fetchCount++;
+      const gz =
+        fetchCount === 1
+          ? createGzippedChartPayload('EURUSD', 'Alpha Payload')
+          : createGzippedChartPayload('USDJPY', 'Beta Payload');
+      return new Response(gz.buffer as ArrayBuffer, {
+        status: 200,
+        headers: { 'Content-Type': 'application/gzip' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const loadedA = await queryClient.fetchQuery(optA);
+    const loadedB = await queryClient.fetchQuery(optB);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(loadedA.id).toBe('item-a');
+    expect(loadedA.data.symbol).toBe('EURUSD');
+    expect(loadedB.id).toBe('item-b');
+    expect(loadedB.data.symbol).toBe('USDJPY');
+
+    const cachedA = await queryClient.ensureQueryData(optA);
+    const cachedB = await queryClient.ensureQueryData(optB);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(cachedA.data.symbol).toBe('EURUSD');
+    expect(cachedB.data.symbol).toBe('USDJPY');
+  });
 });

@@ -195,7 +195,7 @@ export async function fetchCaseWithItemsFromD1(
     let items: D1CaseItem[] = [];
     try {
       items = await queryD1<D1CaseItem>(
-        'SELECT ci.id, ci.case_id, ci.group_id, ci.r2_key, cg.name AS group_name FROM case_items ci LEFT JOIN case_groups cg ON ci.group_id = cg.id WHERE ci.case_id = ? OR cg.case_id = ? OR ci.id = ? ORDER BY ci.id ASC',
+        'SELECT ci.id, ci.case_id, ci.group_id, ci.title, ci.r2_key, cg.name AS group_name FROM case_items ci LEFT JOIN case_groups cg ON ci.group_id = cg.id WHERE ci.case_id = ? OR cg.case_id = ? OR ci.id = ? ORDER BY ci.id ASC',
         [resolvedCaseId, resolvedCaseId, resolvedCaseId],
         customConfig,
       );
@@ -206,7 +206,7 @@ export async function fetchCaseWithItemsFromD1(
     if (items.length === 0) {
       try {
         items = await queryD1<D1CaseItem>(
-          'SELECT id, case_id, NULL AS group_id, r2_key, NULL AS group_name FROM case_items WHERE case_id = ? ORDER BY id ASC',
+          'SELECT id, case_id, NULL AS group_id, title, r2_key, NULL AS group_name FROM case_items WHERE case_id = ? ORDER BY id ASC',
           [resolvedCaseId],
           customConfig,
         );
