@@ -222,6 +222,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     responseHeaders.set(headerName, headerValue);
   }
 
+  if (isR2Read && upstreamResponse.ok) {
+    responseHeaders.set('Cache-Control', 'public, max-age=86400');
+  }
+
   return new Response(upstreamResponse.body, {
     status: upstreamResponse.status,
     statusText: upstreamResponse.statusText,

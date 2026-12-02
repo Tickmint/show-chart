@@ -17,7 +17,10 @@ Tài liệu này cung cấp toàn bộ quy trình thiết lập từ A đến Z 
    - 4.1. [Cơ Chế Hoạt Động Trong Mã Nguồn](#41-cơ-chế-hoạt-động-trong-mã-nguồn)
    - 4.2. [Tùy Chỉnh Ngưỡng Rate Limit Trên Cloudflare Pages Dashboard](#42-tùy-chỉnh-ngưỡng-rate-limit-trên-cloudflare-pages-dashboard)
    - 4.3. [Cơ Chế Bảo Vệ D1 Database & R2 Storage (D1 & R2 Rate Limiting)](#43-cơ-chế-bảo-vệ-d1-database--r2-storage-d1--r2-rate-limiting)
-5. [Quy Trình Vận Hành & CI/CD](#5-quy-trình-vận-hành--cicd)
+5. [Cache Tự Động Gói `.json.gz` (Giảm Request & Tiết Kiệm R2 Limit)](#5-cache-tự-động-gói-jsongz-giảm-request--tiết-kiệm-r2-limit)
+   - 5.1. [Cơ Chế Cache Tự Động Tích Hợp Sẵn (Không Cần Cài Đặt)](#51-cơ-chế-cache-tự-động-tích-hợp-sẵn-không-cần-cài-đặt)
+   - 5.2. [Làm Mới Cache Khi Cập Nhật Dữ Liệu](#52-làm-mới-cache-khi-cập-nhật-dữ-liệu)
+6. [Quy Trình Vận Hành & CI/CD](#6-quy-trình-vận-hành--cicd)
 
 ---
 
@@ -132,7 +135,29 @@ Nhiều người dùng băn khoăn: _Hạn ngạch 20 request/phút có áp dụ
 
 ---
 
-## 5. Quy Trình Vận Hành & CI/CD
+## 5. Cache Tự Động Gói `.json.gz` (Giảm Request & Tiết Kiệm R2 Limit)
+
+### 5.1. Cơ Chế Cache Tự Động Tích Hợp Sẵn (Không Cần Cài Đặt)
+
+Hệ thống đã tích hợp sẵn cơ chế cache tự động cho các gói dữ liệu `.json.gz` ngay trong mã nguồn — **không cần cấu hình hay cài đặt thêm bất kỳ gì**:
+
+1. **Cache phía trình duyệt (`src/utils/cloudCaseService.ts`):**
+   - Trong `fetchR2ChartData`, gói `.json.gz` sau khi tải lần đầu được lưu vào bộ nhớ RAM (`memoryChartCache`) và **Browser Cache API** (`tickmint-r2-chart-cache-v1`) trong **24 giờ**.
+   - Khi người dùng bấm F5, mở lại link hoặc chuyển qua lại giữa các case, dữ liệu được đọc thẳng từ máy người dùng — **0 request lên server và 0 request vào R2**, hoạt động trực tiếp trên `*.pages.dev`.
+2. **Header `Cache-Control` tại Proxy (`functions/api/cloudflare/[[path]].ts`):**
+   - Mọi request đọc R2 (`GET`) thành công đều tự động trả về header `Cache-Control: public, max-age=86400` (24 giờ) để trình duyệt tái sử dụng response từ disk cache.
+
+---
+
+### 5.2. Làm Mới Cache Khi Cập Nhật Dữ Liệu
+
+Khi cần cập nhật nội dung một file chart đã phát hành:
+
+- **Khuyên dùng — Đổi tên file theo phiên bản:** Upload file mới (ví dụ `cases-data/AUD_USD_case_05_v2.json.gz` hoặc dùng UUID mới) và cập nhật cột `r2_key` trong bảng `case_items` của D1. Do `r2_key` thay đổi, trình duyệt sẽ tự động tải bản mới ngay lập tức mà không dính cache 24 giờ của bản cũ.
+
+---
+
+## 6. Quy Trình Vận Hành & CI/CD
 
 Dự án đã được tự động hóa hoàn toàn với GitHub Actions:
 

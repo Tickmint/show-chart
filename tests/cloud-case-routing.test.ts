@@ -3,6 +3,8 @@ import pako from 'pako';
 import {
   extractCaseIdFromPath,
   fetchRemoteCase,
+  fetchR2ChartData,
+  clearR2ChartCache,
   getCloudflareConfig,
 } from '../src/utils/cloudCaseService.js';
 
@@ -95,8 +97,9 @@ describe('Cloud Case Routing and Remote Fetch Service', () => {
   describe('fetchRemoteCase', () => {
     const originalFetch = globalThis.fetch;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       vi.restoreAllMocks();
+      await clearR2ChartCache();
     });
 
     afterEach(() => {
@@ -249,6 +252,227 @@ describe('Cloud Case Routing and Remote Fetch Service', () => {
       await expect(fetchRemoteCase('non_existent_case')).rejects.toThrow(
         "Case 'non_existent_case' not found on server.",
       );
+    });
+  });
+
+  describe('R2 Client-Side Caching (.json.gz)', () => {
+    const originalFetch = globalThis.fetch;
+    const originalCaches = globalThis.caches;
+
+    beforeEach(async () => {
+      vi.restoreAllMocks();
+      await clearR2ChartCache();
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      Object.defineProperty(globalThis, 'caches', {
+        value: originalCaches,
+        configurable: true,
+        writable: true,
+      });
+      vi.unstubAllEnvs();
+    });
+
+    it('should serve repeated fetchR2ChartData calls from in-memory cache with only 1 network request', async () => {
+      const mockData = {
+        symbol: 'EUR/USD',
+        timeframes: {
+          H1: {
+            candles: [
+              {
+                time: 1700000000,
+                open: 1.08,
+                high: 1.09,
+                low: 1.07,
+                close: 1.085,
+              },
+            ],
+            drawings: [],
+          },
+        },
+      };
+      const compressed = pako.gzip(JSON.stringify(mockData));
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/gzip' }),
+        arrayBuffer: async () => compressed.buffer,
+      } as unknown as Response);
+      globalThis.fetch = fetchMock;
+
+      const first = await fetchR2ChartData('cases-data/EUR_USD.json.gz');
+      const second = await fetchR2ChartData('cases-data/EUR_USD.json.gz');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(first.symbol).toBe('EUR/USD');
+      expect(second.symbol).toBe('EUR/USD');
+    });
+
+    it('should persist .json.gz in Browser Cache API and serve across reloads without network fetch', async () => {
+      const store = new Map<string, Response>();
+      const mockCache: Cache = {
+        match: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          const hit = store.get(key);
+          return hit ? hit.clone() : undefined;
+        }),
+        put: vi.fn(async (req: RequestInfo | URL, res: Response) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          store.set(key, res.clone());
+        }),
+        delete: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          return store.delete(key);
+        }),
+        add: vi.fn(),
+        addAll: vi.fn(),
+        keys: vi.fn(async () => []),
+        matchAll: vi.fn(async () => []),
+      };
+      const mockCaches = {
+        open: vi.fn(async () => mockCache),
+        delete: vi.fn(async () => {
+          store.clear();
+          return true;
+        }),
+        has: vi.fn(async () => true),
+        keys: vi.fn(async () => []),
+        match: vi.fn(),
+      } as unknown as CacheStorage;
+      Object.defineProperty(globalThis, 'caches', {
+        value: mockCaches,
+        configurable: true,
+        writable: true,
+      });
+
+      const mockData = {
+        symbol: 'AUD/USD',
+        timeframes: {
+          M5: {
+            candles: [
+              {
+                time: 1700000000,
+                open: 0.65,
+                high: 0.66,
+                low: 0.64,
+                close: 0.655,
+              },
+            ],
+            drawings: [],
+          },
+        },
+      };
+      const compressed = pako.gzip(JSON.stringify(mockData));
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/gzip' }),
+        arrayBuffer: async () => compressed.buffer,
+      } as unknown as Response);
+      globalThis.fetch = fetchMock;
+
+      await fetchR2ChartData('cases-data/AUD_USD.json.gz');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(store.size).toBe(1);
+
+      const savedCacheEntries = new Map(store);
+      Object.defineProperty(globalThis, 'caches', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      await clearR2ChartCache();
+      store.clear();
+      for (const [k, v] of savedCacheEntries.entries()) {
+        store.set(k, v);
+      }
+      Object.defineProperty(globalThis, 'caches', {
+        value: mockCaches,
+        configurable: true,
+        writable: true,
+      });
+
+      const fromBrowserCache = await fetchR2ChartData(
+        'cases-data/AUD_USD.json.gz',
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fromBrowserCache.symbol).toBe('AUD/USD');
+    });
+
+    it('should evict expired Browser Cache API entries and re-fetch from network', async () => {
+      const validCandle = {
+        time: 1700000000,
+        open: 1.08,
+        high: 1.09,
+        low: 1.07,
+        close: 1.085,
+      };
+      const staleData = pako.gzip(
+        JSON.stringify({
+          symbol: 'OLD/USD',
+          timeframes: { H1: { candles: [validCandle], drawings: [] } },
+        }),
+      );
+      const freshData = pako.gzip(
+        JSON.stringify({
+          symbol: 'NEW/USD',
+          timeframes: { H1: { candles: [validCandle], drawings: [] } },
+        }),
+      );
+
+      const store = new Map<string, Response>([
+        [
+          'https://r2-cache.local/tickmint-case-data/cases-data%2Fstale.json.gz',
+          new Response(staleData.buffer, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/gzip',
+              'X-Cached-At': '1000',
+            },
+          }),
+        ],
+      ]);
+
+      const mockCache: Cache = {
+        match: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          const hit = store.get(key);
+          return hit ? hit.clone() : undefined;
+        }),
+        put: vi.fn(async (req: RequestInfo | URL, res: Response) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          store.set(key, res.clone());
+        }),
+        delete: vi.fn(async (req: RequestInfo | URL) => {
+          const key = typeof req === 'string' ? req : req.toString();
+          return store.delete(key);
+        }),
+        add: vi.fn(),
+        addAll: vi.fn(),
+        keys: vi.fn(async () => []),
+        matchAll: vi.fn(async () => []),
+      };
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          open: vi.fn(async () => mockCache),
+          delete: vi.fn(async () => true),
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/gzip' }),
+        arrayBuffer: async () => freshData.buffer,
+      } as unknown as Response);
+      globalThis.fetch = fetchMock;
+
+      const result = await fetchR2ChartData('cases-data/stale.json.gz');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.symbol).toBe('NEW/USD');
     });
   });
 });

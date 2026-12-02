@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import {
   computeChartTimeRange,
   formatDateTime,
+  formatChartPrice,
+  detectPricePrecision,
   getStandardizedInfoEntries,
 } from '../src/utils/chartInfoService.js';
 import { parseChartFile } from '../src/utils/fileParser.js';
@@ -257,6 +259,97 @@ describe('Chart Info Section & Timezone Verification', () => {
       const entries = getStandardizedInfoEntries(mockData);
       expect(entries[0]?.key).toBe('Time Range');
       expect(entries[0]?.value).toBe('07:00 2026-10-05 - 03:00 2026-10-06');
+    });
+  });
+
+  describe('formatChartPrice', () => {
+    it('should keep at least 2 decimal places including .00 and .10', () => {
+      expect(formatChartPrice(2678)).toBe('2678.00');
+      expect(formatChartPrice(2670)).toBe('2670.00');
+      expect(formatChartPrice(1.0)).toBe('1.00');
+      expect(formatChartPrice(1.1)).toBe('1.10');
+      expect(formatChartPrice(2645.28)).toBe('2645.28');
+      expect(formatChartPrice(2632.75)).toBe('2632.75');
+    });
+
+    it('should strip trailing zeros from the 3rd decimal place onward', () => {
+      expect(formatChartPrice(1.085)).toBe('1.085');
+      expect(formatChartPrice(1.0854)).toBe('1.0854');
+      expect(formatChartPrice(1.08543)).toBe('1.08543');
+      expect(formatChartPrice(0.00001)).toBe('0.00001');
+    });
+
+    it('should clean floating-point noise', () => {
+      expect(formatChartPrice(2645.2800000000002)).toBe('2645.28');
+      expect(formatChartPrice(2678.0000000000005)).toBe('2678.00');
+    });
+
+    it('should handle zero, negative zero, and non-finite inputs', () => {
+      expect(formatChartPrice(0)).toBe('0.00');
+      expect(formatChartPrice(-0)).toBe('0.00');
+      expect(formatChartPrice(-0.0000001)).toBe('0.00');
+      expect(formatChartPrice(Number.NaN)).toBe('');
+      expect(formatChartPrice(Number.POSITIVE_INFINITY)).toBe('');
+    });
+  });
+
+  describe('detectPricePrecision', () => {
+    it('should return 2 for 2-decimal instruments like BTC and Gold', () => {
+      expect(
+        detectPricePrecision([
+          {
+            time: 1700000000,
+            open: 97400,
+            high: 97450.5,
+            low: 94733.49,
+            close: 95000.1,
+          },
+          {
+            time: 1700000300,
+            open: 2645.28,
+            high: 2650,
+            low: 2632.75,
+            close: 2640,
+          },
+        ]),
+      ).toBe(2);
+    });
+
+    it('should return 3 for 3-decimal JPY pairs', () => {
+      expect(
+        detectPricePrecision([
+          {
+            time: 1700000000,
+            open: 150.123,
+            high: 150.5,
+            low: 150.1,
+            close: 150.25,
+          },
+        ]),
+      ).toBe(3);
+    });
+
+    it('should return 5 for 5-decimal Forex pairs', () => {
+      expect(
+        detectPricePrecision([
+          {
+            time: 1700000000,
+            open: 1.085,
+            high: 1.0861,
+            low: 1.0842,
+            close: 1.08543,
+          },
+        ]),
+      ).toBe(5);
+    });
+
+    it('should return minDecimals (2) for empty or whole-number candles', () => {
+      expect(detectPricePrecision([])).toBe(2);
+      expect(
+        detectPricePrecision([
+          { time: 1700000000, open: 100, high: 110, low: 95, close: 105 },
+        ]),
+      ).toBe(2);
     });
   });
 });

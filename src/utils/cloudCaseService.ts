@@ -7,6 +7,42 @@ import { type ForexChartData } from '../types/chart.js';
 import { fetchCaseWithItemsFromD1 } from './d1DatabaseService.js';
 
 const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
+export const R2_CACHE_NAME = 'tickmint-r2-chart-cache-v1';
+const R2_CACHE_TTL_MS = 86400 * 1000;
+
+const memoryChartCache = new Map<
+  string,
+  { data: ForexChartData; expiresAt: number }
+>();
+
+export async function clearR2ChartCache(): Promise<void> {
+  memoryChartCache.clear();
+  try {
+    if (typeof globalThis.caches?.delete === 'function') {
+      await globalThis.caches.delete(R2_CACHE_NAME);
+    }
+  } catch {}
+}
+
+function buildR2CacheUrl(bucket: string, cleanKey: string): string {
+  return `https://r2-cache.local/${encodeURIComponent(bucket || 'default')}/${encodeURIComponent(cleanKey)}`;
+}
+
+async function parseChartPayload(
+  uint8: Uint8Array,
+  contentType: string,
+  urlHint: string,
+): Promise<ForexChartData> {
+  const jsonString =
+    (uint8[0] === 0x1f && uint8[1] === 0x8b) ||
+    contentType.includes('gzip') ||
+    urlHint.endsWith('.gz')
+      ? await decompressGzip(uint8)
+      : new TextDecoder().decode(uint8);
+
+  const parsed = JSON.parse(jsonString);
+  return standardizeChartData(parsed);
+}
 
 export interface RemoteCaseResponse {
   id: string;
@@ -14,6 +50,28 @@ export interface RemoteCaseResponse {
   title?: string;
   group?: string;
   data: ForexChartData;
+}
+
+export interface CaseManifestItem {
+  id: string;
+  name: string;
+  title?: string;
+  caseName?: string;
+  group?: string;
+  r2Key: string;
+  fallbackGroup?: string;
+  fallbackTitle?: string;
+  fallbackName?: string;
+}
+
+export function getNextPrefetchIndex(
+  currentIndex: number,
+  totalCount: number,
+): number | null {
+  if (totalCount <= 1 || currentIndex < 0 || currentIndex + 1 >= totalCount) {
+    return null;
+  }
+  return currentIndex + 1;
 }
 
 export interface CloudflareConfig {
@@ -97,6 +155,40 @@ export async function fetchR2ChartData(
 
   const baseConfig = getCloudflareConfig();
   const config = { ...baseConfig, ...customConfig };
+  const cacheUrl = buildR2CacheUrl(config.r2Bucket, cleanKey);
+
+  const memEntry = memoryChartCache.get(cacheUrl);
+  if (memEntry) {
+    if (memEntry.expiresAt > Date.now()) {
+      return memEntry.data;
+    }
+    memoryChartCache.delete(cacheUrl);
+  }
+
+  try {
+    if (typeof globalThis.caches?.open === 'function') {
+      const cache = await globalThis.caches.open(R2_CACHE_NAME);
+      const matched = await cache.match(cacheUrl);
+      if (matched) {
+        const cachedAt = Number(matched.headers.get('X-Cached-At') || '0');
+        if (cachedAt > 0 && Date.now() - cachedAt < R2_CACHE_TTL_MS) {
+          const arrayBuffer = await matched.arrayBuffer();
+          const uint8 = new Uint8Array(arrayBuffer);
+          const standardized = await parseChartPayload(
+            uint8,
+            matched.headers.get('content-type') || '',
+            cleanKey,
+          );
+          memoryChartCache.set(cacheUrl, {
+            data: standardized,
+            expiresAt: cachedAt + R2_CACHE_TTL_MS,
+          });
+          return standardized;
+        }
+        await cache.delete(cacheUrl);
+      }
+    }
+  } catch {}
 
   const candidateRequests: Array<{
     url: string;
@@ -196,20 +288,34 @@ export async function fetchR2ChartData(
       const contentType = response.headers.get('content-type') || '';
       const arrayBuffer = await response.arrayBuffer();
       const uint8 = new Uint8Array(arrayBuffer);
+      const standardized = await parseChartPayload(uint8, contentType, req.url);
 
-      let jsonString = '';
-      if (
-        (uint8[0] === 0x1f && uint8[1] === 0x8b) ||
-        contentType.includes('gzip') ||
-        req.url.endsWith('.gz')
-      ) {
-        jsonString = await decompressGzip(uint8);
-      } else {
-        jsonString = new TextDecoder().decode(uint8);
-      }
+      const now = Date.now();
+      memoryChartCache.set(cacheUrl, {
+        data: standardized,
+        expiresAt: now + R2_CACHE_TTL_MS,
+      });
+      try {
+        if (typeof globalThis.caches?.open === 'function') {
+          const cache = await globalThis.caches.open(R2_CACHE_NAME);
+          await cache.put(
+            cacheUrl,
+            new Response(arrayBuffer.slice(0), {
+              status: 200,
+              headers: {
+                'Content-Type':
+                  contentType ||
+                  (req.url.endsWith('.gz')
+                    ? 'application/gzip'
+                    : 'application/json'),
+                'X-Cached-At': String(now),
+              },
+            }),
+          );
+        }
+      } catch {}
 
-      const parsed = JSON.parse(jsonString);
-      return standardizeChartData(parsed);
+      return standardized;
     } catch (err) {
       lastError = err as Error;
     }
@@ -261,6 +367,7 @@ export async function fetchCaseBundle(
   try {
     const d1Case = await fetchCaseWithItemsFromD1(cleanId, customConfig);
     if (d1Case && d1Case.items && d1Case.items.length > 0) {
+      const wholeCaseName = d1Case.title || d1Case.name || undefined;
       const results = await Promise.all(
         d1Case.items.map(async (item): Promise<ChartCase | null> => {
           try {
@@ -293,6 +400,7 @@ export async function fetchCaseBundle(
               id: item.id,
               name: itemName,
               title: itemTitle,
+              caseName: wholeCaseName,
               group: itemGroup,
               filename: item.r2_key,
               data: chartData,
@@ -326,9 +434,91 @@ export async function fetchCaseBundle(
       id: single.id,
       name: single.name,
       title: single.title,
+      caseName: single.title || single.name,
       group: single.group,
       filename: `${single.id}.json.gz`,
       data: single.data,
     },
   ];
+}
+
+export async function fetchCaseManifest(
+  caseId: string,
+  customConfig?: Partial<CloudflareConfig>,
+): Promise<CaseManifestItem[]> {
+  const cleanId = caseId.trim();
+  if (!cleanId) {
+    throw new Error('Case ID cannot be empty');
+  }
+
+  try {
+    const d1Case = await fetchCaseWithItemsFromD1(cleanId, customConfig);
+    if (d1Case && d1Case.items && d1Case.items.length > 0) {
+      const wholeCaseName = d1Case.title || d1Case.name || undefined;
+      return d1Case.items.map((item) => ({
+        id: item.id,
+        name: item.name || d1Case.name || item.id,
+        title: item.title || undefined,
+        caseName: wholeCaseName,
+        group:
+          item.group_name !== undefined
+            ? item.group_name || undefined
+            : d1Case.group_name || undefined,
+        r2Key: item.r2_key,
+        fallbackTitle: d1Case.title || item.name || d1Case.name || undefined,
+        fallbackName: d1Case.name || item.id,
+        fallbackGroup:
+          item.group_name !== undefined
+            ? undefined
+            : d1Case.group_name || undefined,
+      }));
+    }
+  } catch (d1Err) {
+    console.warn(
+      `D1 lookup failed for case ${cleanId}, falling back to R2:`,
+      d1Err,
+    );
+  }
+
+  return [
+    {
+      id: cleanId,
+      name: cleanId,
+      r2Key: cleanId,
+    },
+  ];
+}
+
+export async function fetchCaseItemData(
+  item: CaseManifestItem,
+  customConfig?: Partial<CloudflareConfig>,
+): Promise<ChartCase> {
+  const chartData = await fetchR2ChartData(item.r2Key, customConfig);
+  const rawData = chartData as unknown as Record<string, unknown>;
+  const chartTitle =
+    (typeof chartData.title === 'string' && chartData.title.trim()) ||
+    (typeof rawData.scenario === 'string' && String(rawData.scenario).trim()) ||
+    undefined;
+  const chartGroup =
+    (typeof chartData.group === 'string' && chartData.group.trim()) ||
+    (typeof rawData.category === 'string' && String(rawData.category).trim()) ||
+    undefined;
+
+  const title = item.title || chartTitle || item.fallbackTitle || item.name;
+  const name =
+    item.name !== item.r2Key && item.name
+      ? item.name
+      : chartData.symbol || item.fallbackName || item.name || item.id;
+  const caseName = item.caseName || title || name;
+  const group = item.group ?? chartGroup ?? item.fallbackGroup;
+
+  return {
+    id: item.id,
+    name,
+    title,
+    caseName,
+    group,
+    filename: item.r2Key,
+    data: chartData,
+  };
 }

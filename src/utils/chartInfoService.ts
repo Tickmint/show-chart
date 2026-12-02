@@ -1,6 +1,52 @@
 import { type ForexChartData, type Candle } from '../types/chart.js';
 import { parseTimeframeDuration } from './timeframeService.js';
 
+export function formatChartPrice(
+  price: number,
+  maxDecimals: number = 5,
+  minDecimals: number = 2,
+): string {
+  if (!Number.isFinite(price)) {
+    return '';
+  }
+  const fixed = price.toFixed(maxDecimals);
+  const dotIdx = fixed.indexOf('.');
+  if (dotIdx === -1) {
+    return fixed === '-0' ? '0' : fixed;
+  }
+  const intPart = fixed.slice(0, dotIdx);
+  const decPart = fixed.slice(dotIdx + 1);
+  const minPart = decPart.slice(0, minDecimals);
+  const extraPart = decPart.slice(minDecimals).replace(/0+$/, '');
+  const result = `${intPart}.${minPart}${extraPart}`;
+  return /^-0\.0+$/.test(result) ? result.slice(1) : result;
+}
+
+export function detectPricePrecision(
+  candles: Candle[],
+  minDecimals: number = 2,
+  maxDecimals: number = 5,
+): number {
+  let detected = minDecimals;
+  for (const c of candles) {
+    const prices = [c.open, c.high, c.low, c.close];
+    for (const val of prices) {
+      if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+      const fixed = val.toFixed(maxDecimals);
+      const dotIdx = fixed.indexOf('.');
+      if (dotIdx === -1) continue;
+      const frac = fixed.slice(dotIdx + 1).replace(/0+$/, '');
+      if (frac.length > detected) {
+        detected = frac.length;
+        if (detected >= maxDecimals) {
+          return maxDecimals;
+        }
+      }
+    }
+  }
+  return Math.max(minDecimals, Math.min(maxDecimals, detected));
+}
+
 export function formatDateTime(
   timestamp: number,
   includeSeconds: boolean = false,

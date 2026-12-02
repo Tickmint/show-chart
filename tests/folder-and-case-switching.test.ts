@@ -181,20 +181,52 @@ describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
       expect(groupsMap.get('Commodities & Metals')?.length).toBe(1);
     });
 
-    it('should distinguish ungrouped cases and groups with main menu headers and omit headers in sub-menu', () => {
-      const ungroupedCount = 1;
-      const groupsCount = 2;
+    it('should render Groups before ungrouped cases and omit the Single Cases header', () => {
+      const appSource = fs.readFileSync(
+        path.join(root, 'src', 'App.tsx'),
+        'utf8',
+      );
+      const dropdownStart = appSource.indexOf('{isCaseDropdownOpen && (');
+      const dropdownSection = appSource.slice(dropdownStart);
 
-      const showSingleCasesHeader = ungroupedCount > 0 && groupsCount > 0;
-      const showGroupsHeader = ungroupedCount > 0 && groupsCount > 0;
-      const showDivider = ungroupedCount > 0 && groupsCount > 0;
+      expect(dropdownSection).not.toContain('Single Cases');
+      const groupsIdx = dropdownSection.indexOf(
+        'groupedCases.groups.length > 0 && (',
+      );
+      const ungroupedIdx = dropdownSection.indexOf(
+        'groupedCases.ungrouped.length > 0 && (',
+      );
+      expect(groupsIdx).toBeGreaterThan(-1);
+      expect(ungroupedIdx).toBeGreaterThan(-1);
+      expect(groupsIdx).toBeLessThan(ungroupedIdx);
+    });
 
-      expect(showSingleCasesHeader).toBe(true);
-      expect(showGroupsHeader).toBe(true);
-      expect(showDivider).toBe(true);
+    it('should cap height with vertical scrolling on both main case menu and group submenu without clipping the flyout', () => {
+      const appSource = fs.readFileSync(
+        path.join(root, 'src', 'App.tsx'),
+        'utf8',
+      );
+      const dropdownStart = appSource.indexOf('{isCaseDropdownOpen && (');
+      const dropdownSection = appSource.slice(
+        dropdownStart,
+        appSource.indexOf(
+          '{availableTimeframes.length > 0 && (',
+          dropdownStart,
+        ),
+      );
 
-      const subMenuGroupHeaderRendered = false;
-      expect(subMenuGroupHeaderRendered).toBe(false);
+      const maxHeightMatches = dropdownSection.match(
+        /max-h-\[min\(60vh,380px\)\]/g,
+      );
+      const overflowMatches = dropdownSection.match(/overflow-y-auto/g);
+
+      expect(maxHeightMatches).toHaveLength(2);
+      expect(overflowMatches).toHaveLength(2);
+
+      const scrollRefIdx = dropdownSection.indexOf('ref={caseMenuScrollRef}');
+      const submenuIdx = dropdownSection.indexOf('{activeHoveredGroup && (');
+      expect(scrollRefIdx).toBeGreaterThan(-1);
+      expect(submenuIdx).toBeGreaterThan(scrollRefIdx);
     });
   });
 });

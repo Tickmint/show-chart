@@ -56,6 +56,7 @@ export default defineConfig({
     include: [
       'react',
       'react-dom',
+      '@tanstack/react-query',
       'lightweight-charts',
       'lucide-react',
       'pako',

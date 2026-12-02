@@ -343,4 +343,49 @@ describe('Cloudflare Pages Proxy Function (/api/cloudflare/*)', () => {
       expect(res.headers.get('X-RateLimit-Remaining')).toBe('19');
     });
   });
+
+  describe('R2 Proxy Cache-Control', () => {
+    it('should attach Cache-Control on GET R2 reads but not on POST D1 queries', async () => {
+      globalThis.fetch = vi.fn().mockImplementation(
+        async () =>
+          new Response('data', {
+            status: 200,
+            headers: { 'Content-Type': 'application/gzip' },
+          }),
+      );
+
+      const r2Req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/r2/buckets/bkt/objects/cases-data/test.json.gz',
+        { method: 'GET', headers: { 'cf-connecting-ip': '2.2.2.2' } },
+      );
+      const r2Res = await onRequest({
+        request: r2Req,
+        params: {
+          path: 'accounts/acc-1/r2/buckets/bkt/objects/cases-data/test.json.gz',
+        },
+      });
+      expect(r2Res.status).toBe(200);
+      expect(r2Res.headers.get('Cache-Control')).toBe('public, max-age=86400');
+
+      const d1Req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/accounts/acc-1/d1/database/db-1/query',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'cf-connecting-ip': '2.2.2.3',
+          },
+          body: JSON.stringify({ sql: 'SELECT 1', params: [] }),
+        },
+      );
+      const d1Res = await onRequest({
+        request: d1Req,
+        params: {
+          path: 'accounts/acc-1/d1/database/db-1/query',
+        },
+      });
+      expect(d1Res.status).toBe(200);
+      expect(d1Res.headers.get('Cache-Control')).toBeNull();
+    });
+  });
 });

@@ -257,6 +257,7 @@ export interface ChartCase {
   id: string;
   name: string;
   title?: string;
+  caseName?: string;
   group?: string;
   filename: string;
   data: ForexChartData;

@@ -37,7 +37,11 @@ import {
   THEME_PALETTES,
   getThemeChartOptions,
 } from '../../utils/themeService.js';
-import { formatDateTime } from '../../utils/chartInfoService.js';
+import {
+  formatDateTime,
+  formatChartPrice,
+  detectPricePrecision,
+} from '../../utils/chartInfoService.js';
 
 export interface ForexChartRef {
   resetView: () => void;
@@ -446,6 +450,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           timeFormatter: (time: number) => {
             return formatDateTime(time, false);
           },
+          priceFormatter: (price: number) => formatChartPrice(price),
         },
         timeScale: {
           ...themeOpts.timeScale,
@@ -519,9 +524,9 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         wickUpColor: palette.upCandleColor,
         wickDownColor: palette.downCandleColor,
         priceFormat: {
-          type: 'price',
-          precision: 5,
+          type: 'custom',
           minMove: 0.00001,
+          formatter: (price: number) => formatChartPrice(price),
         },
       });
       candlestickSeriesRef.current = candleSeries;
@@ -750,6 +755,21 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
 
     useEffect(() => {
       if (!candlestickSeriesRef.current || candles.length === 0) return;
+
+      const precision = detectPricePrecision(candles, 2, 5);
+      const minMove = Number((10 ** -precision).toFixed(precision));
+      const priceFormatter = (price: number) =>
+        formatChartPrice(price, precision, 2);
+      chartRef.current?.applyOptions({
+        localization: { priceFormatter },
+      });
+      candlestickSeriesRef.current.applyOptions({
+        priceFormat: {
+          type: 'custom',
+          minMove,
+          formatter: priceFormatter,
+        },
+      });
 
       const chartCandles = candles.map((c) => ({
         time: c.time as Time,

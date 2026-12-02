@@ -1117,6 +1117,75 @@ function extractCandlePois(
   return result;
 }
 
+export function decodeCandlesDelta(
+  raw: unknown,
+): Record<string, unknown>[] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = raw as {
+    s?: unknown;
+    t?: unknown;
+    o?: unknown;
+    h?: unknown;
+    l?: unknown;
+    c?: unknown;
+    e?: unknown;
+  };
+  if (
+    typeof payload.s !== 'number' ||
+    payload.s <= 0 ||
+    !Array.isArray(payload.t) ||
+    !Array.isArray(payload.o) ||
+    !Array.isArray(payload.h) ||
+    !Array.isArray(payload.l) ||
+    !Array.isArray(payload.c)
+  ) {
+    return null;
+  }
+
+  const s = payload.s;
+  const decimals = Math.max(0, Math.round(Math.log10(s)));
+  const len = payload.t.length;
+  const candles: Record<string, unknown>[] = [];
+  const extras =
+    payload.e && typeof payload.e === 'object'
+      ? (payload.e as Record<string, Record<string, unknown>>)
+      : undefined;
+
+  let prevTime = 0;
+  let prevCloseInt = 0;
+
+  for (let i = 0; i < len; i++) {
+    const timeVal = prevTime + Number(payload.t[i] ?? 0);
+    const openInt = prevCloseInt + Number(payload.o[i] ?? 0);
+    const highInt = openInt + Number(payload.h[i] ?? 0);
+    const lowInt = openInt - Number(payload.l[i] ?? 0);
+    const closeInt = openInt + Number(payload.c[i] ?? 0);
+
+    prevTime = timeVal;
+    prevCloseInt = closeInt;
+
+    const toPrice = (valInt: number) =>
+      decimals > 0 ? Number((valInt / s).toFixed(decimals)) : valInt / s;
+
+    const candle: Record<string, unknown> = {
+      time: timeVal,
+      open: toPrice(openInt),
+      high: toPrice(highInt),
+      low: toPrice(lowInt),
+      close: toPrice(closeInt),
+    };
+
+    const itemExtras = extras?.[String(i)];
+    if (itemExtras && typeof itemExtras === 'object') {
+      Object.assign(candle, itemExtras);
+    }
+
+    candles.push(candle);
+  }
+
+  return candles;
+}
+
 export function standardizeChartData(raw: unknown): ForexChartData {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Invalid JSON structure: expected an object.');
@@ -1165,8 +1234,11 @@ export function standardizeChartData(raw: unknown): ForexChartData {
     )) {
       if (tfVal && typeof tfVal === 'object') {
         const tfObj = tfVal as Record<string, unknown>;
-        if (Array.isArray(tfObj.candles)) {
-          const normCandles = normalizeCandles(tfObj.candles, tfKey);
+        const rawCandles = Array.isArray(tfObj.candles)
+          ? tfObj.candles
+          : decodeCandlesDelta(tfObj.candlesDelta);
+        if (Array.isArray(rawCandles)) {
+          const normCandles = normalizeCandles(rawCandles, tfKey);
           const rawDrawings = extractDrawingsWithGroups(
             tfObj.drawings ||
               tfObj.pois ||
@@ -1409,6 +1481,7 @@ export interface ChartCase {
   id: string;
   name: string;
   title?: string;
+  caseName?: string;
   group?: string;
   filename: string;
   data: ForexChartData;
@@ -1465,6 +1538,7 @@ export async function parseMultipleChartFiles(
           id: file.name,
           name: cleanName,
           title,
+          caseName: title || cleanName,
           group,
           filename: file.name,
           data,

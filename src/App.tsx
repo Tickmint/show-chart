@@ -39,12 +39,26 @@ import {
   getLargestTimeframe,
   parseTimeframeDuration,
 } from './utils/timeframeService.js';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ForexChartRef } from './components/Chart/ForexChart.js';
-import { type ChartCase } from './utils/fileParser.js';
 import {
   extractCaseIdFromPath,
-  fetchCaseBundle,
+  getNextPrefetchIndex,
+  type CaseManifestItem,
 } from './utils/cloudCaseService.js';
+import {
+  caseManifestQueryOptions,
+  caseItemQueryOptions,
+} from './utils/caseQueryOptions.js';
+import {
+  getCaseDocumentTitle,
+  DEFAULT_DOCUMENT_TITLE,
+  shouldShowCaseSelector,
+} from './utils/titleService.js';
+
+const EMPTY_CASES: CaseManifestItem[] = [];
+const EMPTY_CHART_DATA: ForexChartData = { symbol: '', timeframes: {} };
+const EMPTY_VISIBILITY: { [id: string]: boolean } = {};
 
 const ForexChart = lazy(() => import('./components/Chart/ForexChart.js'));
 const LineItemsPopover = lazy(
@@ -53,18 +67,18 @@ const LineItemsPopover = lazy(
 const InfoPopover = lazy(() => import('./components/Controls/InfoPopover.js'));
 
 export const App: React.FC = () => {
+  const queryClient = useQueryClient();
   const chartRef = useRef<ForexChartRef>(null);
-  const [chartData, setChartData] = useState<ForexChartData>({
-    symbol: '',
-    timeframes: {},
-  });
-  const [cases, setCases] = useState<ChartCase[]>([]);
   const [currentCaseIndex, setCurrentCaseIndex] = useState<number>(0);
-  const [currentTimeframe, setCurrentTimeframe] = useState<string>('');
+  const [selectedTimeframeState, setSelectedTimeframeState] = useState<{
+    caseKey: string;
+    tf: string;
+  } | null>(null);
 
-  const [elementVisibility, setElementVisibility] = useState<{
-    [id: string]: boolean;
-  }>({});
+  const [visibilityState, setVisibilityState] = useState<{
+    caseKey: string;
+    map: { [id: string]: boolean };
+  }>({ caseKey: '', map: {} });
 
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
   const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
@@ -79,18 +93,68 @@ export const App: React.FC = () => {
       ? extractCaseIdFromPath(window.location.pathname)
       : null;
   });
-  const [isLoadingCase, setIsLoadingCase] = useState<boolean>(false);
-  const [caseError, setCaseError] = useState<string | null>(null);
+
+  const manifestQuery = useQuery(caseManifestQueryOptions(currentCaseId));
+  const cases = manifestQuery.data ?? EMPTY_CASES;
+  const activeManifestItem = cases[currentCaseIndex] ?? null;
+  const activeCaseQuery = useQuery(caseItemQueryOptions(activeManifestItem));
+  const activeCase = activeCaseQuery.data ?? activeManifestItem;
+  const activeCaseKey = `${currentCaseId ?? ''}::${activeManifestItem?.r2Key ?? ''}`;
+
+  const chartData = useMemo(
+    () => activeCaseQuery.data?.data ?? EMPTY_CHART_DATA,
+    [activeCaseQuery.data],
+  );
+
+  const currentTimeframe = useMemo(() => {
+    const tfs = Object.keys(chartData.timeframes || {});
+    if (tfs.length === 0) return '';
+    if (
+      selectedTimeframeState &&
+      selectedTimeframeState.caseKey === activeCaseKey &&
+      chartData.timeframes[selectedTimeframeState.tf]
+    ) {
+      return selectedTimeframeState.tf;
+    }
+    return getLargestTimeframe(tfs, chartData.timeframeUnits);
+  }, [
+    chartData.timeframes,
+    chartData.timeframeUnits,
+    selectedTimeframeState,
+    activeCaseKey,
+  ]);
+
+  const setCurrentTimeframe = useCallback(
+    (tf: string) => {
+      setSelectedTimeframeState({ caseKey: activeCaseKey, tf });
+    },
+    [activeCaseKey],
+  );
+
+  const elementVisibility = useMemo(
+    () =>
+      visibilityState.caseKey === activeCaseKey
+        ? visibilityState.map
+        : EMPTY_VISIBILITY,
+    [visibilityState, activeCaseKey],
+  );
+
+  const isLoadingCase =
+    Boolean(currentCaseId) &&
+    (manifestQuery.isPending ||
+      (Boolean(activeManifestItem) && activeCaseQuery.isPending));
+  const rawCaseError = manifestQuery.error ?? activeCaseQuery.error;
+  const caseError = rawCaseError
+    ? rawCaseError instanceof Error
+      ? rawCaseError.message
+      : 'Failed to load case data.'
+    : null;
 
   useEffect(() => {
     const handleLocationChange = () => {
       const id = extractCaseIdFromPath(window.location.pathname);
       setCurrentCaseId(id);
-      if (!id) {
-        setCases([]);
-        setChartData({ symbol: '', timeframes: {} });
-        setCaseError(null);
-      }
+      setCurrentCaseIndex(0);
     };
 
     window.addEventListener('popstate', handleLocationChange);
@@ -99,6 +163,8 @@ export const App: React.FC = () => {
 
   const [isCaseDropdownOpen, setIsCaseDropdownOpen] = useState<boolean>(false);
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
+  const [hoveredGroupTop, setHoveredGroupTop] = useState<number>(0);
+  const caseMenuScrollRef = useRef<HTMLDivElement>(null);
   const caseDropdownTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const caseDropdownContainerRef = useRef<HTMLDivElement>(null);
   const infoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -184,9 +250,12 @@ export const App: React.FC = () => {
   const groupedCases = useMemo(() => {
     const groupsMap = new Map<
       string,
-      Array<{ caseItem: ChartCase; originalIndex: number }>
+      Array<{ caseItem: CaseManifestItem; originalIndex: number }>
     >();
-    const ungrouped: Array<{ caseItem: ChartCase; originalIndex: number }> = [];
+    const ungrouped: Array<{
+      caseItem: CaseManifestItem;
+      originalIndex: number;
+    }> = [];
 
     cases.forEach((caseItem, idx) => {
       if (caseItem.group && caseItem.group.trim()) {
@@ -208,6 +277,11 @@ export const App: React.FC = () => {
       ungrouped,
     };
   }, [cases]);
+
+  const activeHoveredGroup = useMemo(() => {
+    if (!hoveredGroup) return null;
+    return groupedCases.groups.find((g) => g.name === hoveredGroup) || null;
+  }, [groupedCases.groups, hoveredGroup]);
 
   const handleToggleTheme = () => {
     const nextTheme: ThemeMode = theme === 'dark' ? 'light' : 'dark';
@@ -253,6 +327,32 @@ export const App: React.FC = () => {
   }, [chartData, currentTimeframe]);
 
   const hasCandles = currentTfData.candles.length > 0;
+
+  useEffect(() => {
+    if (isLoadingCase) {
+      document.title = 'Loading case... - Forex Candlestick Chart';
+      return;
+    }
+
+    if (!hasCandles && (caseError || (!currentCaseId && cases.length === 0))) {
+      if (caseError) {
+        document.title = 'Page Not Found - Forex Candlestick Chart';
+      } else {
+        document.title = DEFAULT_DOCUMENT_TITLE;
+      }
+      return;
+    }
+
+    document.title = getCaseDocumentTitle(activeCase, chartData);
+  }, [
+    activeCase,
+    chartData,
+    isLoadingCase,
+    caseError,
+    currentCaseId,
+    hasCandles,
+    cases.length,
+  ]);
 
   const allDrawings = useMemo(() => {
     const list: Drawing[] = [];
@@ -395,10 +495,16 @@ export const App: React.FC = () => {
         ? elementVisibility[id]
         : (el?.drawings.some((d) => d.visible !== false) ?? true);
 
-    setElementVisibility((prev) => ({
-      ...prev,
-      [id]: !isCurrentlyVisible,
-    }));
+    setVisibilityState((prev) => {
+      const baseMap = prev.caseKey === activeCaseKey ? prev.map : {};
+      return {
+        caseKey: activeCaseKey,
+        map: {
+          ...baseMap,
+          [id]: !isCurrentlyVisible,
+        },
+      };
+    });
   };
 
   const handleToggleTimeframeVisibility = (
@@ -409,78 +515,36 @@ export const App: React.FC = () => {
       .filter((el) => (el.sourceTimeframe || 'Common') === timeframe)
       .map((el) => el.id);
 
-    setElementVisibility((prev) => {
-      const next = { ...prev };
+    setVisibilityState((prev) => {
+      const baseMap = prev.caseKey === activeCaseKey ? prev.map : {};
+      const next = { ...baseMap };
       for (const id of targetIds) {
         next[id] = targetVisible;
       }
-      return next;
+      return {
+        caseKey: activeCaseKey,
+        map: next,
+      };
     });
   };
 
-  const handleDataLoaded = useCallback((newData: ForexChartData) => {
-    setChartData(newData);
-    const tfs = Object.keys(newData.timeframes || {});
-    if (tfs.length > 0) {
-      const largestTf = getLargestTimeframe(tfs, newData.timeframeUnits);
-      setCurrentTimeframe(largestTf);
-    }
-    setElementVisibility({});
-  }, []);
-
-  const handleCasesLoaded = useCallback(
-    (newCases: ChartCase[], defaultIndex: number = 0) => {
-      setCases(newCases);
-      const safeIdx = Math.max(0, Math.min(defaultIndex, newCases.length - 1));
-      setCurrentCaseIndex(safeIdx);
-      if (newCases[safeIdx]) {
-        handleDataLoaded(newCases[safeIdx]!.data);
-      }
-    },
-    [handleDataLoaded],
-  );
-
   useEffect(() => {
-    if (!currentCaseId) return;
-
-    let isCancelled = false;
-
-    void Promise.resolve().then(async () => {
-      if (isCancelled) return;
-      setIsLoadingCase(true);
-      setCaseError(null);
-
-      try {
-        const bundle = await fetchCaseBundle(currentCaseId);
-        if (isCancelled) return;
-        handleCasesLoaded(bundle, 0);
-      } catch (err: unknown) {
-        if (isCancelled) return;
-        const msg =
-          err instanceof Error ? err.message : 'Failed to load case data.';
-        setCaseError(msg);
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingCase(false);
-        }
-      }
-    });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [currentCaseId, handleCasesLoaded]);
+    if (!activeCaseQuery.isSuccess) return;
+    const nextIdx = getNextPrefetchIndex(currentCaseIndex, cases.length);
+    if (nextIdx === null) return;
+    const nextItem = cases[nextIdx];
+    if (nextItem) {
+      void queryClient.prefetchQuery(caseItemQueryOptions(nextItem));
+    }
+  }, [activeCaseQuery.isSuccess, currentCaseIndex, cases, queryClient]);
 
   const handleSwitchCase = useCallback(
     (newIndex: number) => {
       if (cases.length === 0) return;
       const safeIdx = (newIndex + cases.length) % cases.length;
       setCurrentCaseIndex(safeIdx);
-      if (cases[safeIdx]) {
-        handleDataLoaded(cases[safeIdx]!.data);
-      }
     },
-    [cases, handleDataLoaded],
+    [cases.length],
   );
 
   useEffect(() => {
@@ -513,12 +577,18 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [availableTimeframes, cases.length, currentCaseIndex, handleSwitchCase]);
+  }, [
+    availableTimeframes,
+    cases.length,
+    currentCaseIndex,
+    handleSwitchCase,
+    setCurrentTimeframe,
+  ]);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 select-none">
       <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
-        {cases.length > 1 && (
+        {shouldShowCaseSelector(cases.length) && (
           <div
             ref={caseDropdownContainerRef}
             className="relative inline-block"
@@ -548,15 +618,9 @@ export const App: React.FC = () => {
                 </span>
                 <span
                   className="font-semibold text-slate-800 dark:text-slate-100 leading-normal truncate max-w-[200px] sm:max-w-[280px] py-0.5"
-                  title={
-                    cases[currentCaseIndex]?.title ||
-                    cases[currentCaseIndex]?.name ||
-                    'Case'
-                  }
+                  title={activeCase?.title || activeCase?.name || 'Case'}
                 >
-                  {cases[currentCaseIndex]?.title ||
-                    cases[currentCaseIndex]?.name ||
-                    'Case'}
+                  {activeCase?.title || activeCase?.name || 'Case'}
                 </span>
               </div>
               <button
@@ -578,21 +642,120 @@ export const App: React.FC = () => {
                 onMouseEnter={handleCaseMouseEnter}
                 onMouseLeave={handleCaseMouseLeave}
               >
-                {groupedCases.ungrouped.length > 0 && (
-                  <div>
-                    {groupedCases.groups.length > 0 && (
-                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                        Single Cases
+                <div
+                  ref={caseMenuScrollRef}
+                  className="max-h-[min(60vh,380px)] overflow-y-auto"
+                  onScroll={() => setHoveredGroup(null)}
+                >
+                  {groupedCases.groups.length > 0 && (
+                    <div>
+                      {groupedCases.ungrouped.length > 0 && (
+                        <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          Groups
+                        </div>
+                      )}
+                      <div className="space-y-0.5">
+                        {groupedCases.groups.map((group) => {
+                          const isGroupHovered = hoveredGroup === group.name;
+
+                          return (
+                            <div
+                              key={group.name}
+                              className="relative"
+                              onMouseEnter={(e) => {
+                                setHoveredGroup(group.name);
+                                const scrollTop =
+                                  caseMenuScrollRef.current?.scrollTop ?? 0;
+                                setHoveredGroupTop(
+                                  Math.max(
+                                    0,
+                                    e.currentTarget.offsetTop - scrollTop,
+                                  ),
+                                );
+                              }}
+                            >
+                              <div
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors cursor-pointer select-none ${
+                                  isGroupHovered
+                                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
+                                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  <Folder className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                                  <span className="font-medium truncate">
+                                    {group.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60">
+                                    {group.items.length}
+                                  </span>
+                                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
+                    </div>
+                  )}
+
+                  {groupedCases.groups.length > 0 &&
+                    groupedCases.ungrouped.length > 0 && (
+                      <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
                     )}
-                    <div className="space-y-0.5">
-                      {groupedCases.ungrouped.map(
+
+                  {groupedCases.ungrouped.length > 0 && (
+                    <div>
+                      <div className="space-y-0.5">
+                        {groupedCases.ungrouped.map(
+                          ({ caseItem, originalIndex }) => {
+                            const isActive = originalIndex === currentCaseIndex;
+                            return (
+                              <button
+                                key={caseItem.id}
+                                onMouseEnter={() => setHoveredGroup(null)}
+                                onClick={() => {
+                                  handleSwitchCase(originalIndex);
+                                  setIsCaseDropdownOpen(false);
+                                  setHoveredGroup(null);
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                title={caseItem.title || caseItem.name}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <span className="font-medium truncate">
+                                    {caseItem.title || caseItem.name}
+                                  </span>
+                                </div>
+                                {isActive && (
+                                  <Check className="w-4 h-4 text-sky-500 shrink-0" />
+                                )}
+                              </button>
+                            );
+                          },
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {activeHoveredGroup && (
+                  <div
+                    className="absolute left-full ml-1.5 z-50 min-w-[260px] max-w-[340px] bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md text-xs before:absolute before:-left-2 before:top-0 before:w-2.5 before:h-full before:content-['']"
+                    style={{ top: `${hoveredGroupTop}px` }}
+                    onMouseEnter={() =>
+                      setHoveredGroup(activeHoveredGroup.name)
+                    }
+                  >
+                    <div className="max-h-[min(60vh,380px)] overflow-y-auto space-y-0.5">
+                      {activeHoveredGroup.items.map(
                         ({ caseItem, originalIndex }) => {
                           const isActive = originalIndex === currentCaseIndex;
                           return (
                             <button
                               key={caseItem.id}
-                              onMouseEnter={() => setHoveredGroup(null)}
                               onClick={() => {
                                 handleSwitchCase(originalIndex);
                                 setIsCaseDropdownOpen(false);
@@ -613,94 +776,6 @@ export const App: React.FC = () => {
                           );
                         },
                       )}
-                    </div>
-                  </div>
-                )}
-
-                {groupedCases.ungrouped.length > 0 &&
-                  groupedCases.groups.length > 0 && (
-                    <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
-                  )}
-
-                {groupedCases.groups.length > 0 && (
-                  <div>
-                    {groupedCases.ungrouped.length > 0 && (
-                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                        Groups
-                      </div>
-                    )}
-                    <div className="space-y-0.5">
-                      {groupedCases.groups.map((group) => {
-                        const isGroupHovered = hoveredGroup === group.name;
-
-                        return (
-                          <div
-                            key={group.name}
-                            className="relative"
-                            onMouseEnter={() => setHoveredGroup(group.name)}
-                          >
-                            <div
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors cursor-pointer select-none ${
-                                isGroupHovered
-                                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
-                                <Folder className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                                <span className="font-medium truncate">
-                                  {group.name}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60">
-                                  {group.items.length}
-                                </span>
-                                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                              </div>
-                            </div>
-
-                            {isGroupHovered && (
-                              <div
-                                className="absolute left-full top-0 ml-1.5 z-50 min-w-[260px] max-w-[340px] bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md text-xs max-h-[380px] overflow-y-auto before:absolute before:-left-2 before:top-0 before:w-2.5 before:h-full before:content-['']"
-                                onMouseEnter={() => setHoveredGroup(group.name)}
-                              >
-                                <div className="space-y-0.5">
-                                  {group.items.map(
-                                    ({ caseItem, originalIndex }) => {
-                                      const isActive =
-                                        originalIndex === currentCaseIndex;
-                                      return (
-                                        <button
-                                          key={caseItem.id}
-                                          onClick={() => {
-                                            handleSwitchCase(originalIndex);
-                                            setIsCaseDropdownOpen(false);
-                                            setHoveredGroup(null);
-                                          }}
-                                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                          title={
-                                            caseItem.title || caseItem.name
-                                          }
-                                        >
-                                          <div className="min-w-0 flex-1">
-                                            <span className="font-medium truncate">
-                                              {caseItem.title || caseItem.name}
-                                            </span>
-                                          </div>
-                                          {isActive && (
-                                            <Check className="w-4 h-4 text-sky-500 shrink-0" />
-                                          )}
-                                        </button>
-                                      );
-                                    },
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
                     </div>
                   </div>
                 )}
