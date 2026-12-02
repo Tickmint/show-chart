@@ -20,6 +20,7 @@ export interface CandlePoiConfig {
   subType?: string;
   description?: string;
   displayName?: string;
+  visible?: boolean;
 }
 
 export type CandleKeyLevelConfig = CandlePoiConfig;

@@ -275,6 +275,78 @@ describe('POI Block Drawing Feature (Key Level, Imbalance, POI - Infinite, Finit
       expect((kl as PoiDrawing).bottomPrice).toBe(1.092);
       expect((kl as PoiDrawing).text).toBe('D - KL');
       expect((kl as PoiDrawing).isInfinite).toBe(true);
+      expect((kl as PoiDrawing).visible).toBe(true);
+    });
+
+    it('should allow overriding visible on candle-embedded POIs and keyLevels (visible and show)', () => {
+      const rawCandles = [
+        {
+          time: 1700000000,
+          open: 1.085,
+          high: 1.09,
+          low: 1.084,
+          close: 1.088,
+          pois: [
+            {
+              topPrice: 1.095,
+              bottomPrice: 1.092,
+              text: 'Hidden POI',
+              visible: false,
+            },
+            {
+              topPrice: 1.089,
+              bottomPrice: 1.087,
+              text: 'Shown via visible',
+              visible: true,
+            },
+            {
+              topPrice: 1.085,
+              bottomPrice: 1.083,
+              text: 'Hidden via show',
+              show: false,
+            },
+            {
+              topPrice: 1.082,
+              bottomPrice: 1.08,
+              text: 'Default visible',
+            },
+          ],
+        },
+        {
+          time: 1700000300,
+          open: 1.088,
+          high: 1.091,
+          low: 1.086,
+          close: 1.089,
+          keyLevel: {
+            topPrice: 1.091,
+            bottomPrice: 1.089,
+            text: 'Hidden single KL',
+            visible: false,
+          },
+        },
+      ];
+
+      const candles = normalizeCandles(rawCandles);
+      expect(candles[0]?.pois?.[0]?.visible).toBe(false);
+      expect(candles[0]?.pois?.[1]?.visible).toBe(true);
+      expect(candles[0]?.pois?.[2]?.visible).toBe(false);
+      expect(candles[0]?.pois?.[3]?.visible).toBe(true);
+      expect(candles[1]?.keyLevel?.visible).toBe(false);
+
+      const standardized = standardizeChartData({
+        symbol: 'EUR/USD',
+        timeframes: {
+          M5: { candles: rawCandles },
+        },
+      });
+      const m5Drawings = standardized.timeframes?.M5?.drawings || [];
+      expect(m5Drawings).toHaveLength(5);
+      expect(m5Drawings[0]?.visible).toBe(false);
+      expect(m5Drawings[1]?.visible).toBe(true);
+      expect(m5Drawings[2]?.visible).toBe(false);
+      expect(m5Drawings[3]?.visible).toBe(true);
+      expect(m5Drawings[4]?.visible).toBe(false);
     });
   });
 

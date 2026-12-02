@@ -94,6 +94,13 @@ export function normalizeCandlePoi(raw: unknown): CandlePoiConfig | null {
       ? 'poi'
       : 'keyLevel';
 
+  const visible =
+    r.visible !== undefined
+      ? Boolean(r.visible)
+      : r.show !== undefined
+        ? Boolean(r.show)
+        : true;
+
   return {
     topPrice,
     bottomPrice,
@@ -111,6 +118,7 @@ export function normalizeCandlePoi(raw: unknown): CandlePoiConfig | null {
     textColor: typeof r.textColor === 'string' ? r.textColor : undefined,
     subType,
     displayName: typeof r.displayName === 'string' ? r.displayName : undefined,
+    visible,
   };
 }
 
@@ -1108,7 +1116,7 @@ function extractCandlePois(
           textPosition: 'right',
           subType: kl.subType,
           sourceTimeframe: timeframeKey,
-          visible: true,
+          visible: kl.visible !== false,
           stretch: true,
         });
       }
