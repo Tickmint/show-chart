@@ -14,6 +14,11 @@ import {
   type PiboDrawing,
   type PiboLevelConfig,
   type PiboZone,
+  type DrawingMutations,
+  type DrawingPatch,
+  type CandleMutationPatch,
+  type StepTimeframePatch,
+  type ChartReplayStep,
 } from '../types/chart.js';
 import { getTimeframeConversionRatio } from './timeframeService.js';
 
@@ -1402,6 +1407,8 @@ export function standardizeChartData(raw: unknown): ForexChartData {
           Record<string, unknown> | Array<{ key: string; value: unknown }>)
       : undefined;
 
+  const steps = normalizeReplaySteps(rawObj.steps, highestTf);
+
   return {
     symbol,
     title,
@@ -1416,7 +1423,239 @@ export function standardizeChartData(raw: unknown): ForexChartData {
     commonDrawings,
     timeframes,
     defaultTimeframe,
+    ...(steps ? { steps } : {}),
   };
+}
+
+function normalizeDrawingMutations(
+  raw: unknown,
+  sourceTimeframe?: string,
+): DrawingMutations | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const mutations: DrawingMutations = {};
+
+  if (Array.isArray(obj.add) && obj.add.length > 0) {
+    mutations.add = extractDrawingsWithGroups(
+      obj.add,
+      undefined,
+      sourceTimeframe,
+    );
+  }
+
+  if (Array.isArray(obj.update) && obj.update.length > 0) {
+    const updates: DrawingPatch[] = [];
+    for (const item of obj.update) {
+      if (!item || typeof item !== 'object') continue;
+      const patchObj = { ...(item as Record<string, unknown>) };
+      if (typeof patchObj.id !== 'string' || patchObj.id.trim() === '') {
+        continue;
+      }
+      if (patchObj.fromTime !== undefined) {
+        patchObj.fromTime = normalizeTimestamp(
+          patchObj.fromTime as number | string,
+        );
+      }
+      if (patchObj.toTime !== undefined) {
+        patchObj.toTime = normalizeTimestamp(
+          patchObj.toTime as number | string,
+        );
+      }
+      updates.push(patchObj as DrawingPatch);
+    }
+    if (updates.length > 0) {
+      mutations.update = updates;
+    }
+  }
+
+  if (Array.isArray(obj.hide) && obj.hide.length > 0) {
+    const hideIds = obj.hide.filter(
+      (id): id is string => typeof id === 'string' && id.trim() !== '',
+    );
+    if (hideIds.length > 0) {
+      mutations.hide = hideIds;
+    }
+  }
+
+  if (Array.isArray(obj.remove) && obj.remove.length > 0) {
+    const removeIds = obj.remove.filter(
+      (id): id is string => typeof id === 'string' && id.trim() !== '',
+    );
+    if (removeIds.length > 0) {
+      mutations.remove = removeIds;
+    }
+  }
+
+  return Object.keys(mutations).length > 0 ? mutations : undefined;
+}
+
+function normalizeReplaySteps(
+  rawSteps: unknown,
+  highestTf: string,
+): ChartReplayStep[] | undefined {
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) return undefined;
+  const steps: ChartReplayStep[] = [];
+
+  for (const rawStep of rawSteps) {
+    if (!rawStep || typeof rawStep !== 'object') continue;
+    const sObj = rawStep as Record<string, unknown>;
+    const step: ChartReplayStep = {};
+
+    if (typeof sObj.id === 'string' && sObj.id.trim() !== '') {
+      step.id = sObj.id.trim();
+    }
+    if (sObj.time !== undefined) {
+      step.time = normalizeTimestamp(sObj.time as number | string);
+    }
+    if (typeof sObj.title === 'string' && sObj.title.trim() !== '') {
+      step.title = sObj.title.trim();
+    }
+    if (
+      typeof sObj.description === 'string' &&
+      sObj.description.trim() !== ''
+    ) {
+      step.description = sObj.description.trim();
+    }
+
+    const commonDrawings = normalizeDrawingMutations(
+      sObj.commonDrawings,
+      highestTf,
+    );
+    if (commonDrawings) {
+      step.commonDrawings = commonDrawings;
+    }
+
+    if (sObj.timeframes && typeof sObj.timeframes === 'object') {
+      const tfPatches: Record<string, StepTimeframePatch> = {};
+      for (const [tfKey, tfVal] of Object.entries(
+        sObj.timeframes as Record<string, unknown>,
+      )) {
+        if (!tfVal || typeof tfVal !== 'object') continue;
+        const tfObj = tfVal as Record<string, unknown>;
+        const tfPatch: StepTimeframePatch = {};
+
+        const rawCandles = Array.isArray(tfObj.candles)
+          ? tfObj.candles
+          : decodeCandlesDelta(tfObj.candlesDelta);
+        if (Array.isArray(rawCandles) && rawCandles.length > 0) {
+          tfPatch.candles = normalizeCandles(rawCandles, tfKey);
+        }
+
+        const drawings = normalizeDrawingMutations(tfObj.drawings, tfKey);
+        if (drawings) {
+          tfPatch.drawings = drawings;
+        }
+
+        if (
+          Array.isArray(tfObj.candleUpdates) &&
+          tfObj.candleUpdates.length > 0
+        ) {
+          const candleUpdates: CandleMutationPatch[] = [];
+          for (const rawUpd of tfObj.candleUpdates) {
+            if (!rawUpd || typeof rawUpd !== 'object') continue;
+            const updObj = rawUpd as Record<string, unknown>;
+            if (updObj.time === undefined) continue;
+            const patch: CandleMutationPatch = {
+              time: normalizeTimestamp(updObj.time as number | string),
+            };
+            if (
+              (Array.isArray(updObj.addLabels) &&
+                updObj.addLabels.length > 0) ||
+              (Array.isArray(updObj.addNews) && updObj.addNews.length > 0)
+            ) {
+              const normalizedDummy = normalizeCandles(
+                [
+                  {
+                    time: updObj.time,
+                    open: 0,
+                    high: 0,
+                    low: 0,
+                    close: 0,
+                    ...(Array.isArray(updObj.addLabels)
+                      ? { labels: updObj.addLabels }
+                      : {}),
+                    ...(Array.isArray(updObj.addNews)
+                      ? { news: updObj.addNews }
+                      : {}),
+                  },
+                ],
+                tfKey,
+              )[0];
+              if (
+                normalizedDummy?.labels &&
+                normalizedDummy.labels.length > 0
+              ) {
+                patch.addLabels = normalizedDummy.labels;
+              }
+              if (normalizedDummy?.news && normalizedDummy.news.length > 0) {
+                patch.addNews = normalizedDummy.news;
+              }
+            }
+            if (Array.isArray(updObj.updateLabels)) {
+              patch.updateLabels = updObj.updateLabels.filter(
+                (
+                  l,
+                ): l is CandleMutationPatch['updateLabels'] extends
+                  Array<infer U> | undefined
+                  ? U
+                  : never =>
+                  Boolean(
+                    l &&
+                    typeof l === 'object' &&
+                    typeof (l as Record<string, unknown>).id === 'string',
+                  ),
+              );
+            }
+            if (Array.isArray(updObj.hideLabels)) {
+              patch.hideLabels = updObj.hideLabels.filter(
+                (id): id is string => typeof id === 'string',
+              );
+            }
+            if (Array.isArray(updObj.removeLabels)) {
+              patch.removeLabels = updObj.removeLabels.filter(
+                (id): id is string => typeof id === 'string',
+              );
+            }
+            if (Array.isArray(updObj.updateNews)) {
+              patch.updateNews = updObj.updateNews.filter(
+                (
+                  n,
+                ): n is CandleMutationPatch['updateNews'] extends
+                  Array<infer U> | undefined
+                  ? U
+                  : never =>
+                  Boolean(
+                    n &&
+                    typeof n === 'object' &&
+                    typeof (n as Record<string, unknown>).id === 'string',
+                  ),
+              );
+            }
+            if (Array.isArray(updObj.removeNews)) {
+              patch.removeNews = updObj.removeNews.filter(
+                (id): id is string => typeof id === 'string',
+              );
+            }
+            candleUpdates.push(patch);
+          }
+          if (candleUpdates.length > 0) {
+            tfPatch.candleUpdates = candleUpdates;
+          }
+        }
+
+        if (Object.keys(tfPatch).length > 0) {
+          tfPatches[tfKey] = tfPatch;
+        }
+      }
+      if (Object.keys(tfPatches).length > 0) {
+        step.timeframes = tfPatches;
+      }
+    }
+
+    steps.push(step);
+  }
+
+  return steps.length > 0 ? steps : undefined;
 }
 
 export async function decompressGzip(

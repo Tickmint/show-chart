@@ -760,6 +760,7 @@ export function renderPoi(
 
   const bounds = resolvePoiBounds({
     fromTime: drawing.fromTime,
+    toTime: drawing.toTime,
     fromCandleIndex: drawing.fromCandleIndex,
     topPrice: drawing.topPrice,
     bottomPrice: drawing.bottomPrice,
@@ -1409,6 +1410,7 @@ export function extractDrawingObstacles(
       const poi = d as PoiDrawing;
       const bounds = resolvePoiBounds({
         fromTime: poi.fromTime,
+        toTime: poi.toTime,
         fromCandleIndex: poi.fromCandleIndex,
         topPrice: poi.topPrice,
         bottomPrice: poi.bottomPrice,

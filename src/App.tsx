@@ -39,6 +39,12 @@ import {
   getLargestTimeframe,
   parseTimeframeDuration,
 } from './utils/timeframeService.js';
+import {
+  hasReplaySteps,
+  getReplayStepCount,
+  getStepMetadata,
+  resolveChartDataAtStep,
+} from './utils/replayService.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ForexChartRef } from './components/Chart/ForexChart.js';
 import {
@@ -79,6 +85,10 @@ export const App: React.FC = () => {
     caseKey: string;
     map: { [id: string]: boolean };
   }>({ caseKey: '', map: {} });
+  const [stepState, setStepState] = useState<{
+    caseKey: string;
+    index: number;
+  }>({ caseKey: '', index: 0 });
 
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
   const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
@@ -104,6 +114,34 @@ export const App: React.FC = () => {
   const chartData = useMemo(
     () => activeCaseQuery.data?.data ?? EMPTY_CHART_DATA,
     [activeCaseQuery.data],
+  );
+
+  const totalSteps = getReplayStepCount(chartData);
+  const hasSteps = hasReplaySteps(chartData);
+  const currentStepIndex =
+    stepState.caseKey === activeCaseKey
+      ? Math.min(Math.max(0, stepState.index), totalSteps)
+      : 0;
+
+  const effectiveChartData = useMemo(
+    () => resolveChartDataAtStep(chartData, currentStepIndex),
+    [chartData, currentStepIndex],
+  );
+
+  const currentStepMeta = useMemo(
+    () => getStepMetadata(chartData, currentStepIndex),
+    [chartData, currentStepIndex],
+  );
+
+  const handleStepChange = useCallback(
+    (nextIndex: number) => {
+      if (!hasSteps) return;
+      setStepState({
+        caseKey: activeCaseKey,
+        index: Math.min(Math.max(0, nextIndex), totalSteps),
+      });
+    },
+    [activeCaseKey, hasSteps, totalSteps],
   );
 
   const currentTimeframe = useMemo(() => {
@@ -312,19 +350,22 @@ export const App: React.FC = () => {
   }, [theme]);
 
   const availableTimeframes = useMemo(() => {
-    const tfs = Object.keys(chartData.timeframes || {});
+    const tfs = Object.keys(effectiveChartData.timeframes || {});
     return tfs.sort(
       (a, b) =>
-        parseTimeframeDuration(b, chartData.timeframeUnits) -
-        parseTimeframeDuration(a, chartData.timeframeUnits),
+        parseTimeframeDuration(b, effectiveChartData.timeframeUnits) -
+        parseTimeframeDuration(a, effectiveChartData.timeframeUnits),
     );
-  }, [chartData.timeframes, chartData.timeframeUnits]);
+  }, [effectiveChartData.timeframes, effectiveChartData.timeframeUnits]);
 
   const currentTfData = useMemo(() => {
     return (
-      chartData.timeframes?.[currentTimeframe] || { candles: [], drawings: [] }
+      effectiveChartData.timeframes?.[currentTimeframe] || {
+        candles: [],
+        drawings: [],
+      }
     );
-  }, [chartData, currentTimeframe]);
+  }, [effectiveChartData, currentTimeframe]);
 
   const hasCandles = currentTfData.candles.length > 0;
 
@@ -357,15 +398,17 @@ export const App: React.FC = () => {
   const allDrawings = useMemo(() => {
     const list: Drawing[] = [];
 
-    if (chartData.commonDrawings && Array.isArray(chartData.commonDrawings)) {
-      list.push(...chartData.commonDrawings);
+    if (
+      effectiveChartData.commonDrawings &&
+      Array.isArray(effectiveChartData.commonDrawings)
+    ) {
+      list.push(...effectiveChartData.commonDrawings);
     }
 
-    if (chartData.timeframes) {
-      for (const [tf, data] of Object.entries(chartData.timeframes) as [
-        string,
-        TimeframeData,
-      ][]) {
+    if (effectiveChartData.timeframes) {
+      for (const [tf, data] of Object.entries(
+        effectiveChartData.timeframes,
+      ) as [string, TimeframeData][]) {
         if (data.drawings && Array.isArray(data.drawings)) {
           for (const d of data.drawings) {
             list.push({ ...d, sourceTimeframe: d.sourceTimeframe || tf });
@@ -375,7 +418,7 @@ export const App: React.FC = () => {
     }
 
     return list;
-  }, [chartData]);
+  }, [effectiveChartData]);
 
   const currentActiveDrawings = useMemo(() => {
     return allDrawings.filter((d) => {
@@ -390,12 +433,12 @@ export const App: React.FC = () => {
         return canInheritTimeframe(
           srcTf,
           currentTimeframe,
-          chartData.timeframeUnits,
+          effectiveChartData.timeframeUnits,
         );
       }
       return true;
     });
-  }, [allDrawings, currentTimeframe, chartData.timeframeUnits]);
+  }, [allDrawings, currentTimeframe, effectiveChartData.timeframeUnits]);
 
   const activeElements = useMemo(() => {
     const map = new Map<string, ChartElement>();
@@ -569,6 +612,29 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (hasSteps && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleStepChange(currentStepIndex - 1);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleStepChange(currentStepIndex + 1);
+          return;
+        }
+        if (e.key === 'Home') {
+          e.preventDefault();
+          handleStepChange(0);
+          return;
+        }
+        if (e.key === 'End') {
+          e.preventDefault();
+          handleStepChange(totalSteps);
+          return;
+        }
+      }
+
       const num = parseInt(e.key, 10);
       if (!isNaN(num) && num >= 1 && num <= availableTimeframes.length) {
         const tf = availableTimeframes[num - 1];
@@ -581,8 +647,12 @@ export const App: React.FC = () => {
     availableTimeframes,
     cases.length,
     currentCaseIndex,
+    currentStepIndex,
+    handleStepChange,
     handleSwitchCase,
+    hasSteps,
     setCurrentTimeframe,
+    totalSteps,
   ]);
 
   return (
@@ -801,6 +871,45 @@ export const App: React.FC = () => {
             ))}
           </div>
         )}
+
+        {hasSteps && (
+          <div className="inline-flex items-center h-8 bg-white/90 dark:bg-slate-900/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm gap-1">
+            <button
+              onClick={() => handleStepChange(currentStepIndex - 1)}
+              disabled={currentStepIndex <= 0}
+              className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+              title="Previous step (←)"
+              aria-label="Previous step"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 tabular-nums select-none">
+              Step {currentStepIndex + 1}/{totalSteps + 1}
+            </span>
+            <button
+              onClick={() => handleStepChange(currentStepIndex + 1)}
+              disabled={currentStepIndex >= totalSteps}
+              className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+              title="Next step (→)"
+              aria-label="Next step"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {hasSteps && currentStepMeta && (
+          <div
+            className="hidden sm:inline-flex items-center h-8 max-w-[320px] px-2.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm text-xs text-slate-700 dark:text-slate-200 truncate"
+            title={
+              currentStepMeta.description || currentStepMeta.title || undefined
+            }
+          >
+            <span className="font-semibold truncate">
+              {currentStepMeta.title || currentStepMeta.description}
+            </span>
+          </div>
+        )}
       </div>
 
       <div
@@ -918,7 +1027,7 @@ export const App: React.FC = () => {
             candles={currentTfData.candles}
             drawings={currentActiveDrawings}
             currentTimeframe={currentTimeframe}
-            timeframeUnits={chartData.timeframeUnits}
+            timeframeUnits={effectiveChartData.timeframeUnits}
             isDrawingsVisible={true}
             scopeFilter={{ common: true, timeframe: true }}
             elementVisibility={elementVisibility}
@@ -928,6 +1037,7 @@ export const App: React.FC = () => {
             theme={theme}
             onPriceScaleWidthChange={setPriceScaleWidth}
             isNewsVisible={isNewsVisible}
+            viewportResetKey={`${activeCaseKey}::${currentTimeframe}`}
           />
         </Suspense>
       </main>

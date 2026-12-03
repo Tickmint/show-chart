@@ -236,6 +236,55 @@ export interface TimeframeData {
   drawings?: Drawing[];
 }
 
+export interface DrawingPatch {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface DrawingMutations {
+  add?: Drawing[];
+  update?: DrawingPatch[];
+  hide?: string[];
+  remove?: string[];
+}
+
+export interface CandleLabelPatch {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface CandleNewsPatch {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface CandleMutationPatch {
+  time: number | string;
+  addLabels?: CandleLabelConfig[];
+  updateLabels?: CandleLabelPatch[];
+  hideLabels?: string[];
+  removeLabels?: string[];
+  addNews?: CandleNewsItem[];
+  updateNews?: CandleNewsPatch[];
+  removeNews?: string[];
+}
+
+export interface StepTimeframePatch {
+  candles?: Candle[];
+  candlesDelta?: unknown;
+  drawings?: DrawingMutations;
+  candleUpdates?: CandleMutationPatch[];
+}
+
+export interface ChartReplayStep {
+  id?: string;
+  time?: number;
+  title?: string;
+  description?: string;
+  commonDrawings?: DrawingMutations;
+  timeframes?: Record<string, StepTimeframePatch>;
+}
+
 export interface ForexChartData {
   symbol?: string;
   title?: string;
@@ -252,6 +301,7 @@ export interface ForexChartData {
     [timeframeKey: string]: TimeframeData;
   };
   defaultTimeframe?: string;
+  steps?: ChartReplayStep[];
 }
 
 export interface ChartCase {

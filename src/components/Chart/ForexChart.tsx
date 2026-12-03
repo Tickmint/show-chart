@@ -61,6 +61,7 @@ interface ForexChartProps {
   theme?: ThemeMode;
   onPriceScaleWidthChange?: (width: number) => void;
   isNewsVisible?: boolean;
+  viewportResetKey?: string;
 }
 
 const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
@@ -79,6 +80,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       theme = 'dark',
       onPriceScaleWidthChange,
       isNewsVisible = true,
+      viewportResetKey,
     },
     ref,
   ) => {
@@ -113,6 +115,8 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
     }, []);
 
     const lastPriceScaleWidthRef = useRef<number>(0);
+    const lastViewportResetKeyRef = useRef<string | undefined>(undefined);
+    const prevCandleCountRef = useRef<number>(0);
 
     const latestPropsRef = useRef({
       candles,
@@ -772,6 +776,15 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         },
       });
 
+      const isSameViewport =
+        viewportResetKey !== undefined &&
+        lastViewportResetKeyRef.current === viewportResetKey &&
+        prevCandleCountRef.current > 0;
+      const prevRange = isSameViewport
+        ? chartRef.current?.timeScale().getVisibleLogicalRange()
+        : null;
+      const prevCount = prevCandleCountRef.current;
+
       const chartCandles = candles.map((c) => ({
         time: c.time as Time,
         open: c.open,
@@ -781,8 +794,28 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       }));
       candlestickSeriesRef.current.setData(chartCandles);
 
-      applyDefaultView(candles.length);
-      resetChartModified();
+      if (!isSameViewport) {
+        applyDefaultView(candles.length);
+        resetChartModified();
+      } else if (prevRange && chartRef.current) {
+        const delta = candles.length - prevCount;
+        if (delta !== 0) {
+          if (
+            prevRange.to >= prevCount - 5 ||
+            candles.length - 1 > prevRange.to - 2
+          ) {
+            chartRef.current.timeScale().setVisibleLogicalRange({
+              from: prevRange.from + delta,
+              to: prevRange.to + delta,
+            });
+          } else {
+            chartRef.current.timeScale().setVisibleLogicalRange(prevRange);
+          }
+        }
+      }
+
+      lastViewportResetKeyRef.current = viewportResetKey;
+      prevCandleCountRef.current = candles.length;
       requestCanvasRedraw();
 
       const pWidth = chartRef.current?.priceScale('right').width() ?? 0;
@@ -790,7 +823,13 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         lastPriceScaleWidthRef.current = pWidth;
         latestPropsRef.current.onPriceScaleWidthChange?.(pWidth);
       }
-    }, [candles, applyDefaultView, requestCanvasRedraw, resetChartModified]);
+    }, [
+      candles,
+      viewportResetKey,
+      applyDefaultView,
+      requestCanvasRedraw,
+      resetChartModified,
+    ]);
 
     useEffect(() => {
       resetChartModified();
