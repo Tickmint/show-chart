@@ -6,36 +6,39 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
 
 ---
 
-## 📋 JSON Schema Specification
+## JSON Schema Specification
 
-```json
+```jsonc
 {
   "symbol": "EUR/USD",
   "title": "EUR/USD Multi-Timeframe Market Structure",
-  "description": "Candles and lines are 100% price-consistent across timeframes.",
-
-  // 1. TIMEFRAME UNITS (In seconds)
+  "group": "ICT Cases",
+  "description": "Multi-timeframe analysis with drawings, delta candles, and replay steps.",
+  "timezone": "UTC+7",
+  "defaultTimeframe": "H4",
+  "info": { "Session": "London", "Bias": "Bullish" },
   "timeframeUnits": {
     "D1": 86400,
     "H4": 14400,
     "H1": 3600,
     "M15": 900,
     "M5": 300,
-    "M2": 120,
-    "M1": 60
   },
+  "timeframeConversions": [{ "from": "H4", "to": "M5", "ratio": 48 }],
 
-  // 2. TIMEFRAME CONVERSIONS (1-way conversion ratios: Higher -> Lower)
-  "timeframeConversions": [
-    { "from": "D1", "to": "H4", "ratio": 6 },
-    { "from": "H4", "to": "H1", "ratio": 4 },
-    { "from": "H1", "to": "M15", "ratio": 4 },
-    { "from": "M15", "to": "M5", "ratio": 3 },
-    { "from": "M5", "to": "M2", "ratio": 2.5 },
-    { "from": "M2", "to": "M1", "ratio": 2 }
+  "commonDrawings": [
+    {
+      "id": "global-zone-1",
+      "type": "zone",
+      "color": "#3b82f6",
+      "fromTime": 1704067200,
+      "toTime": 1704153600,
+      "topPrice": 1.08,
+      "bottomPrice": 1.07,
+      "label": "HTF Range",
+    },
   ],
 
-  // 3. TIMEFRAMES (Candles and drawings per timeframe)
   "timeframes": {
     "H4": {
       "candles": [
@@ -44,62 +47,171 @@ It supports importing candlestick data and technical lines via **plain JSON** (`
           "open": 1.072,
           "high": 1.078,
           "low": 1.071,
-          "close": 1.075
-        }
+          "close": 1.075,
+          "labels": [
+            {
+              "id": "lbl-1",
+              "text": "BOS",
+              "position": "above",
+              "pointPrice": "high",
+            },
+          ],
+          "news": [
+            {
+              "id": "news-1",
+              "title": "US CPI",
+              "impact": "high",
+              "description": "Core CPI YoY",
+            },
+          ],
+          "pois": [
+            {
+              "topPrice": 1.074,
+              "bottomPrice": 1.072,
+              "text": "OB",
+              "mode": "infinite",
+            },
+          ],
+        },
       ],
       "drawings": [
         {
-          "id": "h4-ms-leg1",
+          "id": "h4-ms-1",
           "type": "line",
           "direction": "up",
           "color": "#38bdf8",
-          "element": "H4 Bullish Market Structure (HH/HL)",
+          "element": "H4 Market Structure",
           "fromTime": 1704067200,
           "toTime": 1704600000,
           "sourceTimeframe": "H4",
-          "stretch": true
+          "stretch": true,
         },
         {
-          "id": "h4-ms-leg2",
-          "type": "line",
-          "direction": "down",
-          "color": "#fb7185",
-          "element": "H4 Bullish Market Structure (HH/HL)",
-          "fromTime": 1704600000,
-          "toTime": 1705000000,
-          "sourceTimeframe": "H4",
-          "stretch": true
+          "id": "h4-zone-1",
+          "type": "zone",
+          "color": "#0ea5e9",
+          "fillColor": "rgba(14,165,233,0.12)",
+          "borderStyle": "dashed",
+          "fromTime": 1704067200,
+          "toTime": 1704600000,
+          "topPrice": 1.079,
+          "bottomPrice": 1.071,
+          "label": "Demand",
+        },
+        {
+          "id": "h4-poi-1",
+          "type": "poi",
+          "color": "#8a264c",
+          "fromTime": 1704067200,
+          "topPrice": 1.074,
+          "bottomPrice": 1.072,
+          "mode": "finite",
+          "candleCount": 12,
+          "text": "H4 POI",
+          "showCenterLine": true,
         },
         {
           "id": "h4-pibo-1",
           "type": "pibo",
+          "color": "#fb7185",
           "fromTime": 1704067200,
           "toTime": 1704600000,
-          "fromPrice": 1.071,
-          "toPrice": 1.078,
+          "fromPrice": "low",
+          "toPrice": "high",
           "startLevel": 0,
           "endLevel": 1.618,
+          "levels": [
+            0,
+            0.5,
+            { "level": 0.618, "color": "#f59e0b", "lineStyle": "dashed" },
+            1,
+          ],
           "zones": [
             {
               "fromLevel": 0.618,
-              "toLevel": 0.8,
-              "color": "red"
-            }
-          ]
-        }
-      ]
+              "toLevel": 0.786,
+              "color": "red",
+              "opacity": 0.2,
+            },
+          ],
+          "extendRight": true,
+          "exactTimeframeOnly": true,
+          "visible": true,
+        },
+      ],
     },
-    "H1": {
-      "candles": [],
-      "drawings": []
-    }
+    "M5": {
+      "candlesDelta": {
+        "s": 100000,
+        "t": [1704067200, 300],
+        "o": [107200, 0],
+        "h": [300, 150],
+        "l": [100, 80],
+        "c": [200, 50],
+        "e": { "1": { "labels": [{ "text": "FVG", "position": "below" }] } },
+      },
+      "drawings": [],
+    },
   },
-  "defaultTimeframe": "H4"
+
+  "steps": [
+    {
+      "id": "step-1",
+      "time": 1704067500,
+      "title": "London Open Expansion",
+      "description": "Price taps H4 POI and forms M5 BOS.",
+      "commonDrawings": { "hide": ["global-zone-1"] },
+      "timeframes": {
+        "H4": {
+          "candles": [
+            {
+              "time": 1704081600,
+              "open": 1.075,
+              "high": 1.081,
+              "low": 1.074,
+              "close": 1.08,
+            },
+          ],
+          "drawings": {
+            "add": [
+              {
+                "id": "h4-ms-2",
+                "type": "line",
+                "direction": "up",
+                "color": "#10b981",
+                "fromTime": 1704067200,
+                "toTime": 1704081600,
+              },
+            ],
+            "update": [{ "id": "h4-poi-1", "toTime": 1704081600 }],
+            "hide": ["h4-zone-1"],
+            "remove": ["h4-ms-1"],
+          },
+          "candleUpdates": [
+            {
+              "time": 1704067200,
+              "addLabels": [
+                { "id": "lbl-2", "text": "Sweep", "position": "below" },
+              ],
+              "updateLabels": [{ "id": "lbl-1", "text": "BOS+" }],
+              "hideLabels": [],
+              "removeLabels": [],
+              "addNews": [
+                { "id": "news-2", "title": "FOMC", "impact": "high" },
+              ],
+              "updateNews": [{ "id": "news-1", "impact": "medium" }],
+              "removeNews": [],
+            },
+          ],
+        },
+      },
+    },
+  ],
 }
 ```
 
 ---
 
-## 📖 Deployment Guide & DIY Process
+## Deployment Guide & DIY Process
 
 See the complete, step-by-step guide on configuring Cloudflare Pages, GitHub Secrets, Branch Protection, and the operational process for future deployments at: **[Detailed Installation & Deployment Guide (DEPLOYMENT.md)](DEPLOYMENT.md)**
