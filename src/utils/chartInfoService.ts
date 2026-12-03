@@ -149,6 +149,25 @@ export interface InfoEntry {
   value: string;
 }
 
+export function shouldShowTimeframeSelector(timeframeCount: number): boolean {
+  return timeframeCount > 1;
+}
+
+export function getSingleDeclaredTimeframe(
+  chartData: ForexChartData,
+): string | null {
+  if (chartData.hasExplicitTimeframe === false) {
+    return null;
+  }
+  const tfKeys = Object.keys(chartData.timeframes || {})
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (tfKeys.length !== 1) {
+    return null;
+  }
+  return tfKeys[0]!;
+}
+
 export function getStandardizedInfoEntries(
   chartData: ForexChartData,
 ): InfoEntry[] {
@@ -157,11 +176,19 @@ export function getStandardizedInfoEntries(
     chartData.timeframes,
     chartData.timeframeUnits,
   );
+  const singleTimeframe = getSingleDeclaredTimeframe(chartData);
 
   if (timeRange) {
     entries.push({
       key: 'Time Range',
       value: timeRange.range,
+    });
+  }
+
+  if (singleTimeframe) {
+    entries.push({
+      key: 'Timeframe',
+      value: singleTimeframe,
     });
   }
 
@@ -181,7 +208,8 @@ export function getStandardizedInfoEntries(
           if (
             /time\s*range/i.test(k) ||
             k.toLowerCase() === 'timezone' ||
-            k.toLowerCase() === 'gmt'
+            k.toLowerCase() === 'gmt' ||
+            (singleTimeframe && k.toLowerCase() === 'timeframe')
           ) {
             continue;
           }
@@ -199,7 +227,8 @@ export function getStandardizedInfoEntries(
         if (
           /time\s*range/i.test(k) ||
           k.toLowerCase() === 'timezone' ||
-          k.toLowerCase() === 'gmt'
+          k.toLowerCase() === 'gmt' ||
+          (singleTimeframe && k.toLowerCase() === 'timeframe')
         ) {
           continue;
         }

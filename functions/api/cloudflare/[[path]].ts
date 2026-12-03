@@ -117,6 +117,34 @@ function normalizePathParam(pathParam: string | string[] | undefined): string {
   return pathParam || '';
 }
 
+function resolveServerConfig(env?: Record<string, string | undefined>) {
+  const accountId = (
+    env?.CLOUDFLARE_ACCOUNT_ID ||
+    env?.VITE_CLOUDFLARE_ACCOUNT_ID ||
+    ''
+  ).trim();
+  const apiToken = (
+    env?.CLOUDFLARE_API_TOKEN ||
+    env?.VITE_CLOUDFLARE_API_TOKEN ||
+    env?.VITE_CLOUDFLARE_R2_API_TOKEN ||
+    env?.CLOUDFLARE_R2_API_TOKEN ||
+    ''
+  ).trim();
+  const r2Bucket = (
+    env?.CLOUDFLARE_R2_BUCKET_NAME ||
+    env?.VITE_CLOUDFLARE_R2_BUCKET_NAME ||
+    env?.CLOUDFLARE_R2_BUCKET ||
+    env?.VITE_CLOUDFLARE_R2_BUCKET ||
+    'tickmint-case-data'
+  ).trim();
+  const d1DatabaseId = (
+    env?.CLOUDFLARE_D1_DATABASE_ID ||
+    env?.VITE_CLOUDFLARE_D1_DATABASE_ID ||
+    ''
+  ).trim();
+  return { accountId, apiToken, r2Bucket, d1DatabaseId };
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, params, env } = context;
   const method = request.method.toUpperCase();
@@ -159,12 +187,18 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   }
 
   const pathSegments = normalizePathParam(params.path).replace(/^\/+/, '');
-  const isR2Read =
+  const isServerD1Query = method === 'POST' && pathSegments === 'd1/query';
+  const isServerR2Read =
     (method === 'GET' || method === 'HEAD') &&
-    /^accounts\/[^/]+\/r2\/buckets\/[^/]+\/objects\/.+/.test(pathSegments);
+    /^r2\/objects\/.+/.test(pathSegments);
+  const isR2Read =
+    isServerR2Read ||
+    ((method === 'GET' || method === 'HEAD') &&
+      /^accounts\/[^/]+\/r2\/buckets\/[^/]+\/objects\/.+/.test(pathSegments));
   const isD1Query =
-    method === 'POST' &&
-    /^accounts\/[^/]+\/d1\/database\/[^/]+\/query$/.test(pathSegments);
+    isServerD1Query ||
+    (method === 'POST' &&
+      /^accounts\/[^/]+\/d1\/database\/[^/]+\/query$/.test(pathSegments));
 
   if (!isR2Read && !isD1Query) {
     return new Response(
@@ -185,11 +219,67 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     );
   }
 
+  const serverConfig = resolveServerConfig(env);
   const incomingUrl = new URL(request.url);
-  const targetUrl = `${CLOUDFLARE_API_BASE}/${pathSegments}${incomingUrl.search}`;
+  let upstreamPath = pathSegments;
+
+  if (isServerD1Query) {
+    if (
+      !serverConfig.accountId ||
+      !serverConfig.d1DatabaseId ||
+      !serverConfig.apiToken
+    ) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          errors: [
+            { message: 'Server Cloudflare D1 configuration is missing.' },
+          ],
+        }),
+        {
+          status: 500,
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildCorsHeaders(),
+          },
+        },
+      );
+    }
+    upstreamPath = `accounts/${serverConfig.accountId}/d1/database/${serverConfig.d1DatabaseId}/query`;
+  } else if (isServerR2Read) {
+    if (
+      !serverConfig.accountId ||
+      !serverConfig.r2Bucket ||
+      !serverConfig.apiToken
+    ) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          errors: [
+            { message: 'Server Cloudflare R2 configuration is missing.' },
+          ],
+        }),
+        {
+          status: 500,
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildCorsHeaders(),
+          },
+        },
+      );
+    }
+    const objectKey = pathSegments.slice('r2/objects/'.length);
+    upstreamPath = `accounts/${serverConfig.accountId}/r2/buckets/${serverConfig.r2Bucket}/objects/${objectKey}`;
+  }
+
+  const targetUrl = `${CLOUDFLARE_API_BASE}/${upstreamPath}${incomingUrl.search}`;
 
   const forwardHeaders = new Headers();
-  const authHeader = request.headers.get('Authorization');
+  const authHeader =
+    serverConfig.apiToken && (isServerD1Query || isServerR2Read)
+      ? `Bearer ${serverConfig.apiToken}`
+      : request.headers.get('Authorization') ||
+        (serverConfig.apiToken ? `Bearer ${serverConfig.apiToken}` : null);
   if (authHeader) {
     forwardHeaders.set('Authorization', authHeader);
   }

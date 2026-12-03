@@ -301,6 +301,7 @@ export interface ForexChartData {
     [timeframeKey: string]: TimeframeData;
   };
   defaultTimeframe?: string;
+  hasExplicitTimeframe?: boolean;
   steps?: ChartReplayStep[];
 }
 

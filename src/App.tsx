@@ -19,6 +19,9 @@ import {
   Folder,
   Check,
   Info,
+  Play,
+  Pause,
+  HelpCircle,
 } from 'lucide-react';
 import {
   type ForexChartData,
@@ -44,12 +47,19 @@ import {
   getReplayStepCount,
   getStepMetadata,
   resolveChartDataAtStep,
+  getReplayIntervalMs,
+  getNextPlaybackStep,
+  getPlayToggleResult,
+  getSavedReplayBarState,
+  saveReplayBarState,
+  type ReplayBarPosition,
+  type ReplaySpeed,
 } from './utils/replayService.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ForexChartRef } from './components/Chart/ForexChart.js';
 import {
   extractCaseIdFromPath,
-  getNextPrefetchIndex,
+  getPrefetchIndices,
   type CaseManifestItem,
 } from './utils/cloudCaseService.js';
 import {
@@ -61,21 +71,38 @@ import {
   DEFAULT_DOCUMENT_TITLE,
   shouldShowCaseSelector,
 } from './utils/titleService.js';
+import {
+  getSavedCaseItemId,
+  saveCaseItemProgress,
+  removeCaseItemProgress,
+  resolveCaseItemIndex,
+  pruneUnusedCaseProgressKeys,
+} from './utils/caseProgressService.js';
+import { shouldShowTimeframeSelector } from './utils/chartInfoService.js';
+import {
+  getUnseenOnboardingSteps,
+  startOnboardingTour,
+} from './utils/onboardingTourService.js';
 
 const EMPTY_CASES: CaseManifestItem[] = [];
 const EMPTY_CHART_DATA: ForexChartData = { symbol: '', timeframes: {} };
 const EMPTY_VISIBILITY: { [id: string]: boolean } = {};
+const PUBLIC_REPO_URL = 'https://github.com/Tickmint/show-chart';
 
 const ForexChart = lazy(() => import('./components/Chart/ForexChart.js'));
 const LineItemsPopover = lazy(
   () => import('./components/Controls/LineItemsPopover.js'),
 );
 const InfoPopover = lazy(() => import('./components/Controls/InfoPopover.js'));
+const ReplayBar = lazy(() => import('./components/Controls/ReplayBar.js'));
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
   const chartRef = useRef<ForexChartRef>(null);
-  const [currentCaseIndex, setCurrentCaseIndex] = useState<number>(0);
+  const [selectedCaseItem, setSelectedCaseItem] = useState<{
+    caseId: string;
+    itemId: string;
+  } | null>(null);
   const [selectedTimeframeState, setSelectedTimeframeState] = useState<{
     caseKey: string;
     tf: string;
@@ -89,6 +116,21 @@ export const App: React.FC = () => {
     caseKey: string;
     index: number;
   }>({ caseKey: '', index: 0 });
+  const [playbackState, setPlaybackState] = useState<{
+    caseKey: string;
+    isPlaying: boolean;
+  }>({ caseKey: '', isPlaying: false });
+  const [initialReplayBarState] = useState(() => getSavedReplayBarState());
+  const [playbackSpeed, setPlaybackSpeed] = useState<ReplaySpeed>(
+    initialReplayBarState.speed,
+  );
+  const [isReplayBarOpen, setIsReplayBarOpen] = useState<boolean>(
+    initialReplayBarState.isOpen,
+  );
+  const [replayBarPosition, setReplayBarPosition] =
+    useState<ReplayBarPosition | null>(initialReplayBarState.position);
+  const tourCleanupRef = useRef<(() => void) | null>(null);
+  const tourTimerRef = useRef<number | null>(null);
 
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
   const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
@@ -106,6 +148,19 @@ export const App: React.FC = () => {
 
   const manifestQuery = useQuery(caseManifestQueryOptions(currentCaseId));
   const cases = manifestQuery.data ?? EMPTY_CASES;
+  const currentCaseIndex = useMemo(() => {
+    if (!currentCaseId || cases.length === 0) return 0;
+
+    if (selectedCaseItem && selectedCaseItem.caseId === currentCaseId) {
+      const selectedIdx = cases.findIndex(
+        (c) => c.id === selectedCaseItem.itemId,
+      );
+      if (selectedIdx >= 0) return selectedIdx;
+    }
+
+    const savedItemId = getSavedCaseItemId(currentCaseId);
+    return resolveCaseItemIndex(cases, savedItemId);
+  }, [currentCaseId, cases, selectedCaseItem]);
   const activeManifestItem = cases[currentCaseIndex] ?? null;
   const activeCaseQuery = useQuery(caseItemQueryOptions(activeManifestItem));
   const activeCase = activeCaseQuery.data ?? activeManifestItem;
@@ -133,9 +188,16 @@ export const App: React.FC = () => {
     [chartData, currentStepIndex],
   );
 
+  const isPlaying =
+    hasSteps &&
+    playbackState.caseKey === activeCaseKey &&
+    playbackState.isPlaying &&
+    currentStepIndex < totalSteps;
+
   const handleStepChange = useCallback(
     (nextIndex: number) => {
       if (!hasSteps) return;
+      setPlaybackState({ caseKey: activeCaseKey, isPlaying: false });
       setStepState({
         caseKey: activeCaseKey,
         index: Math.min(Math.max(0, nextIndex), totalSteps),
@@ -143,6 +205,34 @@ export const App: React.FC = () => {
     },
     [activeCaseKey, hasSteps, totalSteps],
   );
+
+  const handleTogglePlay = useCallback(() => {
+    if (!hasSteps) return;
+    const result = getPlayToggleResult(isPlaying, currentStepIndex, totalSteps);
+    setStepState({ caseKey: activeCaseKey, index: result.nextStep });
+    setPlaybackState({ caseKey: activeCaseKey, isPlaying: result.isPlaying });
+  }, [activeCaseKey, currentStepIndex, hasSteps, isPlaying, totalSteps]);
+
+  useEffect(() => {
+    saveReplayBarState({
+      isOpen: isReplayBarOpen,
+      position: replayBarPosition,
+      speed: playbackSpeed,
+    });
+  }, [isReplayBarOpen, replayBarPosition, playbackSpeed]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const intervalMs = getReplayIntervalMs(playbackSpeed);
+    const timerId = window.setInterval(() => {
+      setStepState((prev) => {
+        const baseIdx = prev.caseKey === activeCaseKey ? prev.index : 0;
+        const { nextStep } = getNextPlaybackStep(baseIdx, totalSteps);
+        return { caseKey: activeCaseKey, index: nextStep };
+      });
+    }, intervalMs);
+    return () => window.clearInterval(timerId);
+  }, [isPlaying, playbackSpeed, activeCaseKey, totalSteps]);
 
   const currentTimeframe = useMemo(() => {
     const tfs = Object.keys(chartData.timeframes || {});
@@ -192,12 +282,38 @@ export const App: React.FC = () => {
     const handleLocationChange = () => {
       const id = extractCaseIdFromPath(window.location.pathname);
       setCurrentCaseId(id);
-      setCurrentCaseIndex(0);
+      setSelectedCaseItem(null);
     };
 
     window.addEventListener('popstate', handleLocationChange);
     return () => window.removeEventListener('popstate', handleLocationChange);
   }, []);
+
+  useEffect(() => {
+    pruneUnusedCaseProgressKeys();
+  }, []);
+
+  useEffect(() => {
+    if (!currentCaseId || !manifestQuery.isSuccess || !activeManifestItem) {
+      return;
+    }
+    saveCaseItemProgress(currentCaseId, activeManifestItem.id);
+  }, [currentCaseId, manifestQuery.isSuccess, activeManifestItem]);
+
+  useEffect(() => {
+    if (!currentCaseId) return;
+    if (
+      manifestQuery.isError ||
+      (manifestQuery.isSuccess && cases.length === 0)
+    ) {
+      removeCaseItemProgress(currentCaseId);
+    }
+  }, [
+    currentCaseId,
+    manifestQuery.isError,
+    manifestQuery.isSuccess,
+    cases.length,
+  ]);
 
   const [isCaseDropdownOpen, setIsCaseDropdownOpen] = useState<boolean>(false);
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
@@ -368,6 +484,70 @@ export const App: React.FC = () => {
   }, [effectiveChartData, currentTimeframe]);
 
   const hasCandles = currentTfData.candles.length > 0;
+
+  const hasNews = useMemo(() => {
+    return Object.values(effectiveChartData.timeframes || {}).some((tf) =>
+      tf.candles?.some((c) => Array.isArray(c.news) && c.news.length > 0),
+    );
+  }, [effectiveChartData.timeframes]);
+
+  const tourContext = useMemo(
+    () => ({
+      hasCaseSelector: shouldShowCaseSelector(cases.length),
+      hasTimeframeSelector: shouldShowTimeframeSelector(
+        availableTimeframes.length,
+      ),
+      hasReplayBar: hasSteps,
+      hasInfo: hasCandles,
+      hasElements: hasCandles,
+      hasNews,
+    }),
+    [cases.length, availableTimeframes.length, hasSteps, hasCandles, hasNews],
+  );
+
+  const handleStartTour = useCallback(() => {
+    if (hasSteps && !isReplayBarOpen) {
+      setIsReplayBarOpen(true);
+    }
+    if (tourTimerRef.current !== null) {
+      window.clearTimeout(tourTimerRef.current);
+      tourTimerRef.current = null;
+    }
+    tourCleanupRef.current?.();
+    tourCleanupRef.current = null;
+
+    tourTimerRef.current = window.setTimeout(() => {
+      tourTimerRef.current = null;
+      tourCleanupRef.current = startOnboardingTour(tourContext, {
+        mode: 'manual',
+      });
+    }, 80);
+  }, [hasSteps, isReplayBarOpen, tourContext]);
+
+  useEffect(() => {
+    if (!hasCandles || isLoadingCase) return;
+    if (getUnseenOnboardingSteps(tourContext).length === 0) return;
+
+    const timerId = window.setTimeout(() => {
+      tourCleanupRef.current?.();
+      tourCleanupRef.current = startOnboardingTour(tourContext, {
+        mode: 'auto',
+      });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [hasCandles, isLoadingCase, tourContext]);
+
+  useEffect(() => {
+    return () => {
+      if (tourTimerRef.current !== null) {
+        window.clearTimeout(tourTimerRef.current);
+      }
+      tourCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (isLoadingCase) {
@@ -573,11 +753,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!activeCaseQuery.isSuccess) return;
-    const nextIdx = getNextPrefetchIndex(currentCaseIndex, cases.length);
-    if (nextIdx === null) return;
-    const nextItem = cases[nextIdx];
-    if (nextItem) {
-      void queryClient.prefetchQuery(caseItemQueryOptions(nextItem));
+    const prefetchIndices = getPrefetchIndices(currentCaseIndex, cases.length);
+    for (const idx of prefetchIndices) {
+      const targetItem = cases[idx];
+      if (!targetItem) continue;
+      const options = caseItemQueryOptions(targetItem);
+      if (queryClient.getQueryData(options.queryKey) !== undefined) continue;
+      void queryClient.prefetchQuery(options);
     }
   }, [activeCaseQuery.isSuccess, currentCaseIndex, cases, queryClient]);
 
@@ -585,9 +767,12 @@ export const App: React.FC = () => {
     (newIndex: number) => {
       if (cases.length === 0) return;
       const safeIdx = (newIndex + cases.length) % cases.length;
-      setCurrentCaseIndex(safeIdx);
+      const targetItem = cases[safeIdx];
+      if (!targetItem || !currentCaseId) return;
+      setSelectedCaseItem({ caseId: currentCaseId, itemId: targetItem.id });
+      saveCaseItemProgress(currentCaseId, targetItem.id);
     },
-    [cases.length],
+    [cases, currentCaseId],
   );
 
   useEffect(() => {
@@ -613,6 +798,14 @@ export const App: React.FC = () => {
       }
 
       if (hasSteps && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === ' ') {
+          const targetTag = (e.target as HTMLElement)?.tagName;
+          if (!['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT'].includes(targetTag)) {
+            e.preventDefault();
+            handleTogglePlay();
+          }
+          return;
+        }
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           handleStepChange(currentStepIndex - 1);
@@ -650,6 +843,7 @@ export const App: React.FC = () => {
     currentStepIndex,
     handleStepChange,
     handleSwitchCase,
+    handleTogglePlay,
     hasSteps,
     setCurrentTimeframe,
     totalSteps,
@@ -660,6 +854,7 @@ export const App: React.FC = () => {
       <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
         {shouldShowCaseSelector(cases.length) && (
           <div
+            id="tour-case-selector"
             ref={caseDropdownContainerRef}
             className="relative inline-block"
             onMouseEnter={handleCaseMouseEnter}
@@ -854,8 +1049,11 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {availableTimeframes.length > 0 && (
-          <div className="inline-flex items-center h-8 bg-white/90 dark:bg-slate-900/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm">
+        {shouldShowTimeframeSelector(availableTimeframes.length) && (
+          <div
+            id="tour-timeframe-selector"
+            className="inline-flex items-center h-8 bg-white/90 dark:bg-slate-900/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm"
+          >
             {availableTimeframes.map((tf) => (
               <button
                 key={tf}
@@ -873,42 +1071,28 @@ export const App: React.FC = () => {
         )}
 
         {hasSteps && (
-          <div className="inline-flex items-center h-8 bg-white/90 dark:bg-slate-900/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm gap-1">
-            <button
-              onClick={() => handleStepChange(currentStepIndex - 1)}
-              disabled={currentStepIndex <= 0}
-              className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
-              title="Previous step (←)"
-              aria-label="Previous step"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 tabular-nums select-none">
-              Step {currentStepIndex + 1}/{totalSteps + 1}
-            </span>
-            <button
-              onClick={() => handleStepChange(currentStepIndex + 1)}
-              disabled={currentStepIndex >= totalSteps}
-              className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
-              title="Next step (→)"
-              aria-label="Next step"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {hasSteps && currentStepMeta && (
-          <div
-            className="hidden sm:inline-flex items-center h-8 max-w-[320px] px-2.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm text-xs text-slate-700 dark:text-slate-200 truncate"
+          <button
+            id="btn-replay-toggle"
+            onClick={() => setIsReplayBarOpen((prev) => !prev)}
+            className={`inline-flex items-center justify-center h-8 gap-1.5 px-2.5 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+              isReplayBarOpen
+                ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border-sky-500/50'
+                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
             title={
-              currentStepMeta.description || currentStepMeta.title || undefined
+              isReplayBarOpen ? 'Hide replay bar' : 'Show replay bar (Space)'
             }
+            aria-label="Toggle replay bar"
           >
-            <span className="font-semibold truncate">
-              {currentStepMeta.title || currentStepMeta.description}
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+            ) : (
+              <Play className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 fill-current shrink-0" />
+            )}
+            <span className="tabular-nums leading-none">
+              {currentStepIndex + 1}/{totalSteps + 1}
             </span>
-          </div>
+          </button>
         )}
       </div>
 
@@ -981,6 +1165,18 @@ export const App: React.FC = () => {
           )}
         </button>
 
+        {hasCandles && (
+          <button
+            id="btn-start-tour"
+            onClick={handleStartTour}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg font-medium border text-xs backdrop-blur-md cursor-pointer transition-colors bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800"
+            title="Guided Tour & Help"
+            aria-label="Start guided tour"
+          >
+            <HelpCircle className="w-4 h-4 text-sky-500 dark:text-sky-400" />
+          </button>
+        )}
+
         {isInfoOpen && hasCandles && (
           <Suspense fallback={null}>
             <InfoPopover
@@ -1011,7 +1207,7 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      <main className="w-full h-full relative">
+      <main id="tour-chart-area" className="w-full h-full relative">
         <Suspense
           fallback={
             <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 dark:bg-[#090d16] text-slate-500 dark:text-slate-400 gap-3">
@@ -1042,9 +1238,42 @@ export const App: React.FC = () => {
         </Suspense>
       </main>
 
+      {hasSteps && isReplayBarOpen && hasCandles && (
+        <Suspense fallback={null}>
+          <ReplayBar
+            currentStepIndex={currentStepIndex}
+            totalSteps={totalSteps}
+            isPlaying={isPlaying}
+            speed={playbackSpeed}
+            stepMeta={currentStepMeta}
+            position={replayBarPosition}
+            onStepChange={handleStepChange}
+            onTogglePlay={handleTogglePlay}
+            onSpeedChange={setPlaybackSpeed}
+            onPositionChange={setReplayBarPosition}
+            onClose={() => setIsReplayBarOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {isLoadingCase && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-50 dark:bg-[#090d16] text-slate-700 dark:text-slate-200 gap-3">
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 bg-slate-50 dark:bg-[#090d16] text-slate-700 dark:text-slate-200 gap-3 text-center">
           <div className="w-9 h-9 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
+          <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+            Loading...
+          </span>
+          <p className="max-w-sm text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            While waiting, you can inspect our public source code on{' '}
+            <a
+              href={PUBLIC_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
+            >
+              GitHub
+            </a>{' '}
+            to see how safe and transparent it is.
+          </p>
         </div>
       )}
 

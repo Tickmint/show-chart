@@ -31,12 +31,20 @@ jobs:
         run: npm run prepare:test-data
 
       - name: Verify & Build
-        env:
-          VITE_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VITE_CLOUDFLARE_API_TOKEN: ${{ secrets.VITE_CLOUDFLARE_API_TOKEN || secrets.VITE_CLOUDFLARE_R2_API_TOKEN || secrets.CLOUDFLARE_R2_API_TOKEN }}
-          VITE_CLOUDFLARE_R2_BUCKET_NAME: ${{ secrets.VITE_CLOUDFLARE_R2_BUCKET_NAME || secrets.CLOUDFLARE_R2_BUCKET_NAME || secrets.CLOUDFLARE_R2_BUCKET || 'tickmint-case-data' }}
-          VITE_CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.VITE_CLOUDFLARE_D1_DATABASE_ID || secrets.CLOUDFLARE_D1_DATABASE_ID }}
         run: npm run verify
+
+      - name: Sync Server-Side Secrets to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGE_DEPLOY_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SRV_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SRV_CF_API_TOKEN: ${{ secrets.VITE_CLOUDFLARE_API_TOKEN || secrets.VITE_CLOUDFLARE_R2_API_TOKEN || secrets.CLOUDFLARE_R2_API_TOKEN }}
+          SRV_CF_R2_BUCKET_NAME: ${{ secrets.VITE_CLOUDFLARE_R2_BUCKET_NAME || secrets.CLOUDFLARE_R2_BUCKET_NAME || secrets.CLOUDFLARE_R2_BUCKET || 'tickmint-case-data' }}
+          SRV_CF_D1_DATABASE_ID: ${{ secrets.VITE_CLOUDFLARE_D1_DATABASE_ID || secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          node -e "const fs = require('fs'); fs.writeFileSync('pages-secrets.json', JSON.stringify({ CLOUDFLARE_ACCOUNT_ID: process.env.SRV_CF_ACCOUNT_ID || '', CLOUDFLARE_API_TOKEN: process.env.SRV_CF_API_TOKEN || '', CLOUDFLARE_R2_BUCKET_NAME: process.env.SRV_CF_R2_BUCKET_NAME || 'tickmint-case-data', CLOUDFLARE_D1_DATABASE_ID: process.env.SRV_CF_D1_DATABASE_ID || '' }));"
+          npx wrangler pages secret bulk pages-secrets.json --project-name=tickmint
+          rm -f pages-secrets.json
 
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3

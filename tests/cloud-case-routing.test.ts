@@ -6,36 +6,41 @@ import {
   fetchR2ChartData,
   clearR2ChartCache,
   getCloudflareConfig,
+  isValidGuid,
+  type CaseHttpError,
 } from '../src/utils/cloudCaseService.js';
 
 describe('Cloud Case Routing and Remote Fetch Service', () => {
-  describe('extractCaseIdFromPath', () => {
-    it('should extract case ID from standard /cases/<id> path', () => {
-      expect(extractCaseIdFromPath('/cases/EUR_USD_test')).toBe('EUR_USD_test');
-      expect(extractCaseIdFromPath('/cases/EUR_USD_test/')).toBe(
-        'EUR_USD_test',
+  describe('isValidGuid & extractCaseIdFromPath', () => {
+    it('validates standard UUID/GUID strings and rejects invalid ones', () => {
+      expect(isValidGuid('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+      expect(isValidGuid('550E8400-E29B-41D4-A716-446655440000')).toBe(true);
+      expect(isValidGuid('  550e8400-e29b-41d4-a716-446655440000  ')).toBe(
+        true,
       );
+      expect(isValidGuid('EUR_USD_test')).toBe(false);
+      expect(isValidGuid('not-a-guid')).toBe(false);
+      expect(isValidGuid('')).toBe(false);
+      expect(isValidGuid(null)).toBe(false);
+      expect(isValidGuid(undefined)).toBe(false);
     });
 
-    it('should extract case ID from singular /case/<id> path', () => {
-      expect(extractCaseIdFromPath('/case/gold_trade_123')).toBe(
-        'gold_trade_123',
-      );
+    it('should extract valid GUID case ID from /cases/<guid> and /case/<guid>', () => {
+      const guid1 = '550e8400-e29b-41d4-a716-446655440000';
+      const guid2 = '123e4567-e89b-12d3-a456-426614174000';
+      expect(extractCaseIdFromPath(`/cases/${guid1}`)).toBe(guid1);
+      expect(extractCaseIdFromPath(`/cases/${guid1}/`)).toBe(guid1);
+      expect(extractCaseIdFromPath(`/case/${guid2}`)).toBe(guid2);
     });
 
-    it('should extract nested group and case id paths', () => {
-      expect(extractCaseIdFromPath('/cases/Forex_Majors/EUR_USD')).toBe(
-        'Forex_Majors/EUR_USD',
-      );
-    });
-
-    it('should decode URI components correctly', () => {
-      expect(extractCaseIdFromPath('/cases/Forex%20Majors/GBP%20USD')).toBe(
-        'Forex Majors/GBP USD',
-      );
-    });
-
-    it('should return null when path is root or has no case identifier', () => {
+    it('should return null for non-GUID slugs, extra segments, or unrelated paths', () => {
+      expect(extractCaseIdFromPath('/cases/EUR_USD_test')).toBeNull();
+      expect(extractCaseIdFromPath('/case/gold_trade_123')).toBeNull();
+      expect(
+        extractCaseIdFromPath(
+          '/cases/550e8400-e29b-41d4-a716-446655440000/extra',
+        ),
+      ).toBeNull();
       expect(extractCaseIdFromPath('/')).toBeNull();
       expect(extractCaseIdFromPath('')).toBeNull();
       expect(extractCaseIdFromPath('/cases')).toBeNull();
@@ -49,48 +54,17 @@ describe('Cloud Case Routing and Remote Fetch Service', () => {
       vi.unstubAllEnvs();
     });
 
-    it('should read cloudflare config with API token and bucket name', () => {
-      const config = getCloudflareConfig();
-      expect(config).toBeDefined();
-      expect(typeof config.accountId).toBe('string');
-      expect(typeof config.apiToken).toBe('string');
-      expect(typeof config.r2Bucket).toBe('string');
-      expect(config.r2Bucket).toBe('tickmint-case-data');
-    });
-
-    it('should read VITE_CLOUDFLARE_API_TOKEN into apiToken', () => {
-      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', 'unified-cf-token');
+    it('never exposes Cloudflare API tokens, account IDs, or D1 IDs to client config', () => {
+      vi.stubEnv('VITE_CLOUDFLARE_ACCOUNT_ID', 'secret-acc');
+      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', 'secret-token');
+      vi.stubEnv('VITE_CLOUDFLARE_D1_DATABASE_ID', 'secret-d1');
 
       const config = getCloudflareConfig();
-      expect(config.apiToken).toBe('unified-cf-token');
-    });
-
-    it('should prioritize VITE_CLOUDFLARE_API_TOKEN over legacy VITE_CLOUDFLARE_R2_API_TOKEN', () => {
-      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', 'primary-cf-token');
-      vi.stubEnv('VITE_CLOUDFLARE_R2_API_TOKEN', 'legacy-r2-token');
-
-      const config = getCloudflareConfig();
-      expect(config.apiToken).toBe('primary-cf-token');
-    });
-
-    it('should fall back to legacy VITE_CLOUDFLARE_R2_API_TOKEN when VITE_CLOUDFLARE_API_TOKEN is empty', () => {
-      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', '');
-      vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
-      vi.stubEnv('VITE_CLOUDFLARE_R2_API_TOKEN', 'legacy-r2-token');
-
-      const config = getCloudflareConfig();
-      expect(config.apiToken).toBe('legacy-r2-token');
-    });
-
-    it('should not expose d1ApiToken and return empty apiToken when all token env vars are empty', () => {
-      vi.stubEnv('VITE_CLOUDFLARE_API_TOKEN', '');
-      vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
-      vi.stubEnv('VITE_CLOUDFLARE_R2_API_TOKEN', '');
-      vi.stubEnv('CLOUDFLARE_R2_API_TOKEN', '');
-
-      const config = getCloudflareConfig();
-      expect('d1ApiToken' in config).toBe(false);
+      expect(config.accountId).toBe('');
       expect(config.apiToken).toBe('');
+      expect(config.d1DatabaseId).toBe('');
+      expect(config.r2Bucket).toBe('tickmint-case-data');
+      expect('d1ApiToken' in config).toBe(false);
     });
   });
 
@@ -571,6 +545,64 @@ describe('Cloud Case Routing and Remote Fetch Service', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(firstCached.symbol).toBe('EUR/USD');
       expect(secondCached.symbol).toBe('GBP/USD');
+    });
+
+    it('fetches via same-origin server-side /api/cloudflare/r2/objects/* without Authorization header by default', async () => {
+      const validCandle = {
+        time: 1700000000,
+        open: 1.08,
+        high: 1.09,
+        low: 1.07,
+        close: 1.085,
+      };
+      const payload = pako.gzip(
+        JSON.stringify({
+          symbol: 'EUR/USD',
+          title: 'Server Proxy R2 Case',
+          timeframes: { H1: { candles: [validCandle], drawings: [] } },
+        }),
+      );
+
+      const fetchMock = vi.fn(async () => {
+        return new Response(payload.buffer as ArrayBuffer, {
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/gzip' }),
+        });
+      });
+      globalThis.fetch = fetchMock;
+
+      const data = await fetchR2ChartData(
+        'cases-data/server_proxy_case.json.gz',
+      );
+
+      expect(data.symbol).toBe('EUR/USD');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [calledUrl, calledInit] = fetchMock.mock.calls[0] as unknown as [
+        string,
+        RequestInit | undefined,
+      ];
+      expect(calledUrl).toBe(
+        '/api/cloudflare/r2/objects/cases-data/server_proxy_case.json.gz',
+      );
+      expect(calledUrl).not.toContain('api.cloudflare.com');
+      expect(calledInit?.headers).toBeUndefined();
+    });
+
+    it('should throw CaseHttpError with status 404 when all candidates return 404', async () => {
+      globalThis.fetch = vi.fn(
+        async () => new Response('Not Found', { status: 404 }),
+      );
+
+      await expect(
+        fetchR2ChartData('cases-data/missing.json.gz', {
+          accountId: '',
+          apiToken: '',
+          r2Bucket: 'tickmint-case-data',
+        }),
+      ).rejects.toMatchObject({
+        name: 'CaseHttpError',
+        status: 404,
+      } satisfies Partial<CaseHttpError>);
     });
   });
 });

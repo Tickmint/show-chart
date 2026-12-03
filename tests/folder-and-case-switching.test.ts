@@ -210,7 +210,7 @@ describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
       const dropdownSection = appSource.slice(
         dropdownStart,
         appSource.indexOf(
-          '{availableTimeframes.length > 0 && (',
+          '{shouldShowTimeframeSelector(availableTimeframes.length) && (',
           dropdownStart,
         ),
       );

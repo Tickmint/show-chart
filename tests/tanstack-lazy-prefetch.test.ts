@@ -5,12 +5,16 @@ import {
   clearR2ChartCache,
   fetchCaseManifest,
   getNextPrefetchIndex,
+  getPrefetchIndices,
+  CaseHttpError,
   type CloudflareConfig,
 } from '../src/utils/cloudCaseService.js';
 import {
   createAppQueryClient,
   caseManifestQueryOptions,
   caseItemQueryOptions,
+  isNotFoundError,
+  shouldRetryCaseQuery,
 } from '../src/utils/caseQueryOptions.js';
 
 function createGzippedChartPayload(symbol: string, title: string): Uint8Array {
@@ -56,12 +60,13 @@ describe('TanStack Query lazy case loading and n+1 prefetch', () => {
   });
 
   it('fetches 100-item D1 manifest with 0 R2 fetches and only loads/decodes active item n plus prefetches n+1', async () => {
+    const bundleGuid = '11111111-1111-4111-8111-111111111111';
     const totalCases = 100;
     const d1Items = Array.from({ length: totalCases }, (_, idx) => {
       const padded = String(idx).padStart(3, '0');
       return {
         id: `item-${padded}`,
-        case_id: 'bundle-100',
+        case_id: bundleGuid,
         name: `EUR_USD_${padded}`,
         title: `Case ${padded}`,
         r2_key: `cases-data/CASE_${padded}.json.gz`,
@@ -85,9 +90,7 @@ describe('TanStack Query lazy case loading and n+1 prefetch', () => {
             return new Response(
               JSON.stringify({
                 success: true,
-                result: [
-                  { results: [{ id: 'bundle-100', name: '100 Cases' }] },
-                ],
+                result: [{ results: [{ id: bundleGuid, name: '100 Cases' }] }],
               }),
               {
                 status: 200,
@@ -135,7 +138,7 @@ describe('TanStack Query lazy case loading and n+1 prefetch', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const manifest = await queryClient.fetchQuery(
-      caseManifestQueryOptions('bundle-100', TEST_CF_CONFIG),
+      caseManifestQueryOptions(bundleGuid, TEST_CF_CONFIG),
     );
 
     expect(manifest).toHaveLength(totalCases);
@@ -278,5 +281,106 @@ describe('TanStack Query lazy case loading and n+1 prefetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(cachedA.data.symbol).toBe('EURUSD');
     expect(cachedB.data.symbol).toBe('USDJPY');
+  });
+
+  it('disables manifest query and rejects with 404 without calling fetch for non-GUID caseId', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const options = caseManifestQueryOptions('not-a-guid', TEST_CF_CONFIG);
+    expect(options.enabled).toBe(false);
+
+    await expect(options.queryFn!({} as never)).rejects.toMatchObject({
+      name: 'CaseHttpError',
+      status: 404,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not retry 404 or 429 errors in shouldRetryCaseQuery', () => {
+    expect(isNotFoundError(new CaseHttpError('Not found', 404))).toBe(true);
+    expect(isNotFoundError(new Error('Case not found'))).toBe(true);
+    expect(isNotFoundError(new Error('HTTP 500'))).toBe(false);
+
+    expect(shouldRetryCaseQuery(0, new CaseHttpError('Not found', 404))).toBe(
+      false,
+    );
+    expect(
+      shouldRetryCaseQuery(0, new CaseHttpError('Too many requests', 429)),
+    ).toBe(false);
+    expect(shouldRetryCaseQuery(0, new Error('Network error'))).toBe(true);
+    expect(shouldRetryCaseQuery(1, new Error('Network error'))).toBe(false);
+  });
+
+  it('computes circular prefetch indices for n+1, n-1, n+2, and n-2 without duplicates', () => {
+    expect(getPrefetchIndices(0, 0)).toEqual([]);
+    expect(getPrefetchIndices(0, 1)).toEqual([]);
+    expect(getPrefetchIndices(-1, 5)).toEqual([]);
+    expect(getPrefetchIndices(5, 5)).toEqual([]);
+
+    expect(getPrefetchIndices(0, 2)).toEqual([1]);
+    expect(getPrefetchIndices(0, 3)).toEqual([1, 2]);
+    expect(getPrefetchIndices(0, 4)).toEqual([1, 3, 2]);
+    expect(getPrefetchIndices(0, 10)).toEqual([1, 9, 2, 8]);
+    expect(getPrefetchIndices(9, 10)).toEqual([0, 8, 1, 7]);
+    expect(getPrefetchIndices(4, 10)).toEqual([5, 3, 6, 2]);
+  });
+
+  it('prefetches n+1, n-1, n+2, and n-2 circularly and skips already-cached cases', async () => {
+    const items = Array.from({ length: 6 }, (_, idx) => ({
+      id: `item-${idx}`,
+      caseId: '11111111-1111-4111-8111-111111111111',
+      name: `CASE_${idx}`,
+      title: `Case ${idx}`,
+      r2Key: `cases-data/CASE_${idx}.json.gz`,
+    }));
+
+    const fetchedKeys: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const match = url.match(/CASE_(\d+)\.json\.gz/);
+      const idx = match ? match[1]! : '0';
+      fetchedKeys.push(`CASE_${idx}`);
+      const gz = createGzippedChartPayload(`SYM_${idx}`, `Case ${idx}`);
+      return new Response(gz.buffer as ArrayBuffer, {
+        status: 200,
+        headers: { 'Content-Type': 'application/gzip' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await queryClient.fetchQuery(
+      caseItemQueryOptions(items[0]!, TEST_CF_CONFIG),
+    );
+    expect(fetchedKeys).toEqual(['CASE_0']);
+
+    for (const idx of getPrefetchIndices(0, items.length)) {
+      const opt = caseItemQueryOptions(items[idx]!, TEST_CF_CONFIG);
+      if (queryClient.getQueryData(opt.queryKey) === undefined) {
+        await queryClient.prefetchQuery(opt);
+      }
+    }
+    expect(fetchedKeys).toEqual([
+      'CASE_0',
+      'CASE_1',
+      'CASE_5',
+      'CASE_2',
+      'CASE_4',
+    ]);
+
+    for (const idx of getPrefetchIndices(1, items.length)) {
+      const opt = caseItemQueryOptions(items[idx]!, TEST_CF_CONFIG);
+      if (queryClient.getQueryData(opt.queryKey) === undefined) {
+        await queryClient.prefetchQuery(opt);
+      }
+    }
+    expect(fetchedKeys).toEqual([
+      'CASE_0',
+      'CASE_1',
+      'CASE_5',
+      'CASE_2',
+      'CASE_4',
+      'CASE_3',
+    ]);
   });
 });

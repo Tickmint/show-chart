@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { standardizeChartData } from '../src/utils/fileParser.js';
 import {
   hasReplaySteps,
@@ -6,7 +9,22 @@ import {
   clampStepIndex,
   getStepMetadata,
   resolveChartDataAtStep,
+  REPLAY_SPEED_OPTIONS,
+  DEFAULT_REPLAY_SPEED,
+  BASE_REPLAY_INTERVAL_MS,
+  getReplayIntervalMs,
+  formatReplaySpeed,
+  getNextPlaybackStep,
+  getPlayToggleResult,
+  REPLAY_BAR_STORAGE_KEY,
+  getSavedReplayBarState,
+  saveReplayBarState,
+  clampReplayBarPosition,
 } from '../src/utils/replayService.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const root = path.resolve(__dirname, '..');
 import { resolvePoiBounds } from '../src/utils/timeframeService.js';
 import {
   type ForexChartData,
@@ -365,5 +383,170 @@ describe('Step-based Chart Replay', () => {
     const c3 = step3.timeframes.M5?.candles.find((c) => c.time === 1300);
     expect(c3?.news).toHaveLength(0);
     expect(c3?.labels?.[0]?.visible).toBe(false);
+  });
+
+  it('computes playback interval and formats replay speeds accurately', () => {
+    expect(REPLAY_SPEED_OPTIONS).toEqual([0.5, 1, 2, 3, 5, 10]);
+    expect(DEFAULT_REPLAY_SPEED).toBe(1);
+    expect(BASE_REPLAY_INTERVAL_MS).toBe(1000);
+
+    expect(getReplayIntervalMs(0.5)).toBe(2000);
+    expect(getReplayIntervalMs(1)).toBe(1000);
+    expect(getReplayIntervalMs(2)).toBe(500);
+    expect(getReplayIntervalMs(3)).toBe(333);
+    expect(getReplayIntervalMs(5)).toBe(200);
+    expect(getReplayIntervalMs(10)).toBe(100);
+
+    expect(getReplayIntervalMs(0)).toBe(BASE_REPLAY_INTERVAL_MS);
+    expect(getReplayIntervalMs(-1)).toBe(BASE_REPLAY_INTERVAL_MS);
+    expect(getReplayIntervalMs(Number.NaN)).toBe(BASE_REPLAY_INTERVAL_MS);
+
+    expect(formatReplaySpeed(0.5)).toBe('0.5x');
+    expect(formatReplaySpeed(2)).toBe('2x');
+    expect(formatReplaySpeed(10)).toBe('10x');
+  });
+
+  it('handles playback step progression and play/pause toggle including restart at end', () => {
+    expect(getNextPlaybackStep(0, 4)).toEqual({
+      nextStep: 1,
+      shouldContinue: true,
+    });
+    expect(getNextPlaybackStep(3, 4)).toEqual({
+      nextStep: 4,
+      shouldContinue: false,
+    });
+    expect(getNextPlaybackStep(4, 4)).toEqual({
+      nextStep: 4,
+      shouldContinue: false,
+    });
+    expect(getNextPlaybackStep(0, 0)).toEqual({
+      nextStep: 0,
+      shouldContinue: false,
+    });
+
+    expect(getPlayToggleResult(false, 1, 4)).toEqual({
+      isPlaying: true,
+      nextStep: 1,
+    });
+    expect(getPlayToggleResult(true, 2, 4)).toEqual({
+      isPlaying: false,
+      nextStep: 2,
+    });
+    expect(getPlayToggleResult(false, 4, 4)).toEqual({
+      isPlaying: true,
+      nextStep: 0,
+    });
+    expect(getPlayToggleResult(false, 0, 0)).toEqual({
+      isPlaying: false,
+      nextStep: 0,
+    });
+  });
+
+  it('uses compact top playback badge and TradingView-style bottom ReplayBar in UI', () => {
+    const appSource = fs.readFileSync(
+      path.join(root, 'src', 'App.tsx'),
+      'utf8',
+    );
+    expect(appSource).toContain('btn-replay-toggle');
+    expect(appSource).toContain('ReplayBar');
+    expect(appSource).toContain('getSavedReplayBarState');
+    expect(appSource).toContain('saveReplayBarState');
+    expect(appSource).not.toContain(
+      'Step {currentStepIndex + 1}/{totalSteps + 1}',
+    );
+
+    const replayBarSource = fs.readFileSync(
+      path.join(root, 'src', 'components', 'Controls', 'ReplayBar.tsx'),
+      'utf8',
+    );
+    expect(replayBarSource).toContain('fixed bottom-[74px]');
+    expect(replayBarSource).toContain('absolute bottom-full');
+    expect(replayBarSource).toContain('min-w-[52px]');
+    expect(replayBarSource).toContain('GripVertical');
+    expect(replayBarSource).toContain('onPointerDown');
+    expect(replayBarSource).toContain('REPLAY_SPEED_OPTIONS');
+    expect(replayBarSource).toContain('formatReplaySpeed');
+    expect(replayBarSource).toContain('type="range"');
+    expect(replayBarSource).toContain('Pause');
+    expect(replayBarSource).toContain('Play');
+  });
+});
+
+describe('ReplayBar persistence & drag clamping', () => {
+  const store = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+  };
+
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', mockStorage);
+    vi.stubGlobal('window', { localStorage: mockStorage });
+  });
+
+  it('defaults to closed bar with null position and 1x speed when empty or corrupted', () => {
+    expect(getSavedReplayBarState()).toEqual({
+      isOpen: false,
+      position: null,
+      speed: DEFAULT_REPLAY_SPEED,
+    });
+
+    store.set(REPLAY_BAR_STORAGE_KEY, '{bad-json');
+    expect(getSavedReplayBarState()).toEqual({
+      isOpen: false,
+      position: null,
+      speed: DEFAULT_REPLAY_SPEED,
+    });
+  });
+
+  it('persists and restores open state, dragged position, and playback speed', () => {
+    saveReplayBarState({
+      isOpen: true,
+      position: { x: 120, y: 240 },
+      speed: 2,
+    });
+
+    expect(getSavedReplayBarState()).toEqual({
+      isOpen: true,
+      position: { x: 120, y: 240 },
+      speed: 2,
+    });
+  });
+
+  it('clamps dragged ReplayBar position inside viewport bounds with margin', () => {
+    expect(
+      clampReplayBarPosition(
+        { x: -50, y: -20 },
+        { width: 320, height: 40 },
+        { width: 1280, height: 720 },
+      ),
+    ).toEqual({ x: 8, y: 8 });
+
+    expect(
+      clampReplayBarPosition(
+        { x: 1200, y: 710 },
+        { width: 320, height: 40 },
+        { width: 1280, height: 720 },
+      ),
+    ).toEqual({ x: 952, y: 672 });
+
+    expect(
+      clampReplayBarPosition(
+        { x: 300, y: 400 },
+        { width: 320, height: 40 },
+        { width: 1280, height: 720 },
+      ),
+    ).toEqual({ x: 300, y: 400 });
   });
 });

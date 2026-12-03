@@ -1240,8 +1240,10 @@ export function standardizeChartData(raw: unknown): ForexChartData {
   );
 
   const timeframes: { [tf: string]: TimeframeData } = {};
+  let hasExplicitTimeframe = false;
 
   if (rawObj.timeframes && typeof rawObj.timeframes === 'object') {
+    hasExplicitTimeframe = true;
     for (const [tfKey, tfVal] of Object.entries(
       rawObj.timeframes as Record<string, unknown>,
     )) {
@@ -1288,6 +1290,9 @@ export function standardizeChartData(raw: unknown): ForexChartData {
       }
     }
   } else if (Array.isArray(rawObj.candles)) {
+    hasExplicitTimeframe =
+      typeof rawObj.defaultTimeframe === 'string' &&
+      rawObj.defaultTimeframe.trim() !== '';
     const normCandles = normalizeCandles(rawObj.candles, 'D1');
     const rawDrawings = extractDrawingsWithGroups(
       rawObj.drawings ||
@@ -1423,6 +1428,7 @@ export function standardizeChartData(raw: unknown): ForexChartData {
     commonDrawings,
     timeframes,
     defaultTimeframe,
+    hasExplicitTimeframe,
     ...(steps ? { steps } : {}),
   };
 }

@@ -9,6 +9,22 @@ import { fetchCaseWithItemsFromD1 } from './d1DatabaseService.js';
 const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
 export const R2_CACHE_NAME = 'tickmint-r2-chart-cache-v1';
 const R2_CACHE_TTL_MS = 86400 * 1000;
+const GUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class CaseHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'CaseHttpError';
+    this.status = status;
+  }
+}
+
+export function isValidGuid(value: string | null | undefined): boolean {
+  if (!value || typeof value !== 'string') return false;
+  return GUID_REGEX.test(value.trim());
+}
 
 const memoryChartCache = new Map<
   string,
@@ -95,6 +111,25 @@ export function getNextPrefetchIndex(
   return currentIndex + 1;
 }
 
+export function getPrefetchIndices(
+  currentIndex: number,
+  totalCount: number,
+): number[] {
+  if (totalCount <= 1 || currentIndex < 0 || currentIndex >= totalCount) {
+    return [];
+  }
+  const offsets = [1, -1, 2, -2];
+  const result: number[] = [];
+  for (const offset of offsets) {
+    const idx =
+      (((currentIndex + offset) % totalCount) + totalCount) % totalCount;
+    if (idx !== currentIndex && !result.includes(idx)) {
+      result.push(idx);
+    }
+  }
+  return result;
+}
+
 export interface CloudflareConfig {
   accountId: string;
   apiToken: string;
@@ -105,33 +140,12 @@ export interface CloudflareConfig {
 export type CloudflareR2Config = CloudflareConfig;
 
 export function getCloudflareConfig(): CloudflareConfig {
-  const env = typeof import.meta !== 'undefined' ? import.meta.env : undefined;
-  const accountId = (
-    env?.VITE_CLOUDFLARE_ACCOUNT_ID ||
-    env?.CLOUDFLARE_ACCOUNT_ID ||
-    ''
-  ).trim();
-  const apiToken = (
-    env?.VITE_CLOUDFLARE_API_TOKEN ||
-    env?.CLOUDFLARE_API_TOKEN ||
-    env?.VITE_CLOUDFLARE_R2_API_TOKEN ||
-    env?.CLOUDFLARE_R2_API_TOKEN ||
-    ''
-  ).trim();
-  const r2Bucket = (
-    env?.VITE_CLOUDFLARE_R2_BUCKET_NAME ||
-    env?.CLOUDFLARE_R2_BUCKET_NAME ||
-    env?.VITE_CLOUDFLARE_R2_BUCKET ||
-    env?.CLOUDFLARE_R2_BUCKET ||
-    'tickmint-case-data'
-  ).trim();
-  const d1DatabaseId = (
-    env?.VITE_CLOUDFLARE_D1_DATABASE_ID ||
-    env?.CLOUDFLARE_D1_DATABASE_ID ||
-    ''
-  ).trim();
-
-  return { accountId, apiToken, r2Bucket, d1DatabaseId };
+  return {
+    accountId: '',
+    apiToken: '',
+    r2Bucket: 'tickmint-case-data',
+    d1DatabaseId: '',
+  };
 }
 
 export function extractCaseIdFromPath(
@@ -143,9 +157,16 @@ export function extractCaseIdFromPath(
   const trimmed = pathname.replace(/^\/+|\/+$/g, '');
   const segments = trimmed.split('/');
 
-  if (segments[0] === 'cases' || segments[0] === 'case') {
-    if (segments.length >= 2 && segments[1]) {
-      return decodeURIComponent(segments.slice(1).join('/'));
+  if (
+    (segments[0] === 'cases' || segments[0] === 'case') &&
+    segments.length === 2 &&
+    segments[1]
+  ) {
+    try {
+      const decoded = decodeURIComponent(segments[1]).trim();
+      return isValidGuid(decoded) ? decoded : null;
+    } catch {
+      return null;
     }
   }
   return null;
@@ -277,6 +298,31 @@ export async function fetchR2ChartData(
         });
       }
     }
+  } else {
+    if (cleanKey.startsWith('cases-data/')) {
+      const stripped = stripCasesDataPrefix(cleanKey);
+      const strippedBase = stripChartExtension(stripped);
+      candidateRequests.push({
+        url: `/api/cloudflare/r2/objects/cases-data/${strippedBase}.json.gz`,
+      });
+      if (cleanKey !== `cases-data/${strippedBase}.json.gz`) {
+        candidateRequests.push({
+          url: `/api/cloudflare/r2/objects/${cleanKey}`,
+        });
+      }
+    } else {
+      candidateRequests.push({
+        url: `/api/cloudflare/r2/objects/cases-data/${baseName}.json.gz`,
+      });
+      candidateRequests.push({
+        url: `/api/cloudflare/r2/objects/${baseName}.json.gz`,
+      });
+      if (hasExt) {
+        candidateRequests.push({
+          url: `/api/cloudflare/r2/objects/${cleanKey}`,
+        });
+      }
+    }
   }
 
   if (cleanKey.startsWith('cases-data/')) {
@@ -304,7 +350,10 @@ export async function fetchR2ChartData(
         if (response.status === 404) {
           continue;
         }
-        throw new Error(`Failed to fetch case: HTTP ${response.status}`);
+        throw new CaseHttpError(
+          `Failed to fetch case: HTTP ${response.status}`,
+          response.status,
+        );
       }
 
       const contentType = response.headers.get('content-type') || '';
@@ -343,7 +392,10 @@ export async function fetchR2ChartData(
     }
   }
 
-  throw lastError || new Error(`Case '${cleanKey}' not found on server.`);
+  throw (
+    lastError ||
+    new CaseHttpError(`Case '${cleanKey}' not found on server.`, 404)
+  );
 }
 
 export async function fetchRemoteCase(

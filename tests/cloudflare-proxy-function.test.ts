@@ -388,4 +388,122 @@ describe('Cloudflare Pages Proxy Function (/api/cloudflare/*)', () => {
       expect(d1Res.headers.get('Cache-Control')).toBeNull();
     });
   });
+
+  describe('Server-Side Secret Injection (/api/cloudflare/d1/query & /api/cloudflare/r2/objects/*)', () => {
+    it('proxies POST /api/cloudflare/d1/query using server env credentials without client Authorization', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ success: true, result: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      globalThis.fetch = fetchMock;
+
+      const req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/d1/query',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'cf-connecting-ip': '3.3.3.1',
+          },
+          body: JSON.stringify({ sql: 'SELECT 1', params: [] }),
+        },
+      );
+
+      const res = await onRequest({
+        request: req,
+        params: { path: ['d1', 'query'] },
+        env: {
+          CLOUDFLARE_ACCOUNT_ID: 'srv-acc',
+          CLOUDFLARE_API_TOKEN: 'srv-secret-token',
+          CLOUDFLARE_D1_DATABASE_ID: 'srv-d1-id',
+        },
+      });
+
+      expect(res.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [upstreamUrl, upstreamInit] = fetchMock.mock
+        .calls[0] as unknown as [string, RequestInit];
+      expect(upstreamUrl).toBe(
+        'https://api.cloudflare.com/client/v4/accounts/srv-acc/d1/database/srv-d1-id/query',
+      );
+      const headers = new Headers(upstreamInit.headers);
+      expect(headers.get('Authorization')).toBe('Bearer srv-secret-token');
+    });
+
+    it('proxies GET /api/cloudflare/r2/objects/* using server env credentials with Cache-Control', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response('gzip-bytes', {
+          status: 200,
+          headers: { 'Content-Type': 'application/gzip' },
+        }),
+      );
+      globalThis.fetch = fetchMock;
+
+      const req = new Request(
+        'https://tickmint.pages.dev/api/cloudflare/r2/objects/cases-data/test.json.gz',
+        {
+          method: 'GET',
+          headers: { 'cf-connecting-ip': '3.3.3.2' },
+        },
+      );
+
+      const res = await onRequest({
+        request: req,
+        params: { path: 'r2/objects/cases-data/test.json.gz' },
+        env: {
+          CLOUDFLARE_ACCOUNT_ID: 'srv-acc',
+          CLOUDFLARE_API_TOKEN: 'srv-secret-token',
+          CLOUDFLARE_R2_BUCKET_NAME: 'srv-bucket',
+        },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('public, max-age=86400');
+      const [upstreamUrl, upstreamInit] = fetchMock.mock
+        .calls[0] as unknown as [string, RequestInit];
+      expect(upstreamUrl).toBe(
+        'https://api.cloudflare.com/client/v4/accounts/srv-acc/r2/buckets/srv-bucket/objects/cases-data/test.json.gz',
+      );
+      const headers = new Headers(upstreamInit.headers);
+      expect(headers.get('Authorization')).toBe('Bearer srv-secret-token');
+    });
+
+    it('returns 500 when server env credentials are missing for server-side D1 or R2 endpoints', async () => {
+      const fetchMock = vi.fn();
+      globalThis.fetch = fetchMock;
+
+      const d1Res = await onRequest({
+        request: new Request(
+          'https://tickmint.pages.dev/api/cloudflare/d1/query',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'cf-connecting-ip': '3.3.3.3',
+            },
+            body: JSON.stringify({ sql: 'SELECT 1', params: [] }),
+          },
+        ),
+        params: { path: 'd1/query' },
+        env: {},
+      });
+      expect(d1Res.status).toBe(500);
+
+      const r2Res = await onRequest({
+        request: new Request(
+          'https://tickmint.pages.dev/api/cloudflare/r2/objects/cases-data/test.json.gz',
+          {
+            method: 'GET',
+            headers: { 'cf-connecting-ip': '3.3.3.4' },
+          },
+        ),
+        params: { path: 'r2/objects/cases-data/test.json.gz' },
+        env: {},
+      });
+      expect(r2Res.status).toBe(500);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
 });

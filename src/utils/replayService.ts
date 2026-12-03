@@ -415,3 +415,144 @@ export function resolveChartDataAtStep(
     timeframes,
   };
 }
+
+export const REPLAY_SPEED_OPTIONS = [0.5, 1, 2, 3, 5, 10] as const;
+export type ReplaySpeed = (typeof REPLAY_SPEED_OPTIONS)[number];
+export const DEFAULT_REPLAY_SPEED: ReplaySpeed = 1;
+export const BASE_REPLAY_INTERVAL_MS = 1000;
+
+export function getReplayIntervalMs(speed: number): number {
+  if (!Number.isFinite(speed) || speed <= 0) {
+    return BASE_REPLAY_INTERVAL_MS;
+  }
+  return Math.max(100, Math.round(BASE_REPLAY_INTERVAL_MS / speed));
+}
+
+export function formatReplaySpeed(speed: number): string {
+  return `${speed}x`;
+}
+
+export function getNextPlaybackStep(
+  currentStep: number,
+  totalSteps: number,
+): { nextStep: number; shouldContinue: boolean } {
+  if (totalSteps <= 0) {
+    return { nextStep: 0, shouldContinue: false };
+  }
+  const clamped = Number.isFinite(currentStep)
+    ? Math.min(Math.max(0, Math.trunc(currentStep)), totalSteps)
+    : 0;
+  if (clamped >= totalSteps) {
+    return { nextStep: totalSteps, shouldContinue: false };
+  }
+  const nextStep = clamped + 1;
+  return { nextStep, shouldContinue: nextStep < totalSteps };
+}
+
+export function getPlayToggleResult(
+  isPlaying: boolean,
+  currentStep: number,
+  totalSteps: number,
+): { isPlaying: boolean; nextStep: number } {
+  if (totalSteps <= 0) {
+    return { isPlaying: false, nextStep: 0 };
+  }
+  const clamped = Number.isFinite(currentStep)
+    ? Math.min(Math.max(0, Math.trunc(currentStep)), totalSteps)
+    : 0;
+  if (isPlaying) {
+    return { isPlaying: false, nextStep: clamped };
+  }
+  if (clamped >= totalSteps) {
+    return { isPlaying: true, nextStep: 0 };
+  }
+  return { isPlaying: true, nextStep: clamped };
+}
+
+export const REPLAY_BAR_STORAGE_KEY = 'forex_chart_replay_bar_state';
+
+export interface ReplayBarPosition {
+  x: number;
+  y: number;
+}
+
+export interface ReplayBarPersistedState {
+  isOpen: boolean;
+  position: ReplayBarPosition | null;
+  speed: ReplaySpeed;
+}
+
+function getReplayStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function getSavedReplayBarState(): ReplayBarPersistedState {
+  const fallback: ReplayBarPersistedState = {
+    isOpen: false,
+    position: null,
+    speed: DEFAULT_REPLAY_SPEED,
+  };
+  const storage = getReplayStorage();
+  if (!storage) return fallback;
+
+  try {
+    const raw = storage.getItem(REPLAY_BAR_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return fallback;
+    const record = parsed as Record<string, unknown>;
+
+    const isOpen = record.isOpen === true;
+    const speed = REPLAY_SPEED_OPTIONS.includes(record.speed as ReplaySpeed)
+      ? (record.speed as ReplaySpeed)
+      : DEFAULT_REPLAY_SPEED;
+
+    let position: ReplayBarPosition | null = null;
+    if (record.position && typeof record.position === 'object') {
+      const pos = record.position as Record<string, unknown>;
+      if (
+        typeof pos.x === 'number' &&
+        Number.isFinite(pos.x) &&
+        typeof pos.y === 'number' &&
+        Number.isFinite(pos.y)
+      ) {
+        position = { x: pos.x, y: pos.y };
+      }
+    }
+
+    return { isOpen, position, speed };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveReplayBarState(state: ReplayBarPersistedState): void {
+  const storage = getReplayStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(REPLAY_BAR_STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
+export function clampReplayBarPosition(
+  pos: ReplayBarPosition,
+  barSize: { width: number; height: number },
+  viewport: { width: number; height: number },
+  margin: number = 8,
+): ReplayBarPosition {
+  const maxX = Math.max(margin, viewport.width - barSize.width - margin);
+  const maxY = Math.max(margin, viewport.height - barSize.height - margin);
+  const x = Math.min(Math.max(margin, Math.round(pos.x)), maxX);
+  const y = Math.min(Math.max(margin, Math.round(pos.y)), maxY);
+  return { x, y };
+}

@@ -16,6 +16,31 @@ export async function queryD1<T>(
   params: unknown[] = [],
   customConfig?: Partial<CloudflareConfig>,
 ): Promise<T[]> {
+  if (customConfig === undefined) {
+    const response = await fetch('/api/cloudflare/d1/query', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ sql, params }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`D1 API request failed with status: ${response.status}`);
+    }
+
+    const body = (await response.json()) as D1ApiResponse<T>;
+    if (!body.success) {
+      const errorMsg =
+        body.errors?.map((e) => e.message).join(', ') ||
+        'Unknown D1 query error';
+      throw new Error(`D1 query execution error: ${errorMsg}`);
+    }
+
+    const firstResult = body.result?.[0];
+    return firstResult?.results || [];
+  }
+
   const baseConfig = getCloudflareConfig();
   const config = { ...baseConfig, ...customConfig };
 

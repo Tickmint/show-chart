@@ -8,8 +8,13 @@ import {
   formatChartPrice,
   detectPricePrecision,
   getStandardizedInfoEntries,
+  getSingleDeclaredTimeframe,
+  shouldShowTimeframeSelector,
 } from '../src/utils/chartInfoService.js';
-import { parseChartFile } from '../src/utils/fileParser.js';
+import {
+  parseChartFile,
+  standardizeChartData,
+} from '../src/utils/fileParser.js';
 import { type ForexChartData } from '../src/types/chart.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -97,12 +102,13 @@ describe('Chart Info Section & Timezone Verification', () => {
       };
 
       const entries = getStandardizedInfoEntries(mockData);
-      expect(entries.length).toBe(1);
+      expect(entries.length).toBe(2);
       expect(entries[0]?.key).toBe('Time Range');
       expect(entries[0]?.value).toMatch(
         /^\d{2}:\d{2} \d{4}-\d{2}-\d{2} - \d{2}:\d{2} \d{4}-\d{2}-\d{2}$/,
       );
       expect(entries[0]?.value).not.toContain('GMT');
+      expect(entries[1]).toEqual({ key: 'Timeframe', value: 'M1' });
     });
 
     it('should filter out duplicate time range or timezone keys and format values cleanly', () => {
@@ -214,6 +220,8 @@ describe('Chart Info Section & Timezone Verification', () => {
       expect(source).toContain('onMouseEnter');
       expect(source).toContain('onMouseLeave');
       expect(source).toContain('right-0');
+      expect(source).toContain('sortedTimeframes.length === 1');
+      expect(source).toContain('isSingleTimeframe');
     });
   });
 
@@ -407,6 +415,84 @@ describe('Chart Info Section & Timezone Verification', () => {
           },
         ]),
       ).toBe(8);
+    });
+  });
+
+  describe('Single Timeframe Info Row & Selector Visibility', () => {
+    it('shows Timeframe row on 1 line when a single timeframe is explicitly declared and deduplicates manual Timeframe', () => {
+      const data = standardizeChartData({
+        symbol: 'EUR/USD',
+        info: {
+          Timeframe: 'Custom duplicate',
+          Strategy: 'ICT',
+        },
+        timeframes: {
+          M5: {
+            candles: [
+              { time: 1700000000, open: 1.1, high: 1.2, low: 1.0, close: 1.15 },
+            ],
+          },
+        },
+      });
+
+      expect(data.hasExplicitTimeframe).toBe(true);
+      expect(getSingleDeclaredTimeframe(data)).toBe('M5');
+
+      const entries = getStandardizedInfoEntries(data);
+      const tfEntries = entries.filter((e) => e.key === 'Timeframe');
+      expect(tfEntries).toEqual([{ key: 'Timeframe', value: 'M5' }]);
+      expect(entries.some((e) => e.value === 'Custom duplicate')).toBe(false);
+    });
+
+    it('omits Timeframe row when timeframe is not explicitly declared (top-level candles shorthand)', () => {
+      const data = standardizeChartData({
+        symbol: 'EUR/USD',
+        candles: [
+          { time: 1700000000, open: 1.1, high: 1.2, low: 1.0, close: 1.15 },
+        ],
+      });
+
+      expect(data.hasExplicitTimeframe).toBe(false);
+      expect(getSingleDeclaredTimeframe(data)).toBeNull();
+
+      const entries = getStandardizedInfoEntries(data);
+      expect(entries.some((e) => e.key === 'Timeframe')).toBe(false);
+    });
+
+    it('omits auto Timeframe row when multiple timeframes exist', () => {
+      const data = standardizeChartData({
+        symbol: 'EUR/USD',
+        timeframes: {
+          M5: {
+            candles: [
+              { time: 1700000000, open: 1.1, high: 1.2, low: 1.0, close: 1.15 },
+            ],
+          },
+          M1: {
+            candles: [
+              { time: 1700000000, open: 1.1, high: 1.2, low: 1.0, close: 1.15 },
+            ],
+          },
+        },
+      });
+
+      expect(getSingleDeclaredTimeframe(data)).toBeNull();
+      const entries = getStandardizedInfoEntries(data);
+      expect(entries.some((e) => e.key === 'Timeframe')).toBe(false);
+    });
+
+    it('hides timeframe selector bar when 0 or 1 timeframe exists and shows when > 1', () => {
+      expect(shouldShowTimeframeSelector(0)).toBe(false);
+      expect(shouldShowTimeframeSelector(1)).toBe(false);
+      expect(shouldShowTimeframeSelector(2)).toBe(true);
+
+      const appSource = fs.readFileSync(
+        path.join(root, 'src', 'App.tsx'),
+        'utf8',
+      );
+      expect(appSource).toContain(
+        'shouldShowTimeframeSelector(availableTimeframes.length)',
+      );
     });
   });
 });

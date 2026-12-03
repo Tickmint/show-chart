@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pako from 'pako';
 import {
   getCaseDocumentTitle,
@@ -7,6 +10,10 @@ import {
 } from '../src/utils/titleService.js';
 import { fetchCaseBundle } from '../src/utils/cloudCaseService.js';
 import { type ChartCase } from '../src/types/chart.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const root = path.resolve(__dirname, '..');
 
 describe('Case Title & Header Management', () => {
   describe('getCaseDocumentTitle helper function', () => {
@@ -254,6 +261,23 @@ describe('Case Title & Header Management', () => {
       expect(bundle[0]?.title).toBe('Gold Daily Analysis');
       expect(bundle[0]?.caseName).toBe('Gold Daily Analysis');
       expect(getCaseDocumentTitle(bundle[0])).toBe('Gold Daily Analysis');
+    });
+  });
+
+  describe('Loading overlay with public GitHub repository link', () => {
+    it('displays Loading... and a safe link to the public GitHub repository', () => {
+      const appSource = fs.readFileSync(
+        path.join(root, 'src', 'App.tsx'),
+        'utf8',
+      );
+      const loadingStart = appSource.indexOf('{isLoadingCase && (');
+      expect(loadingStart).toBeGreaterThan(-1);
+      const loadingBlock = appSource.slice(loadingStart);
+
+      expect(appSource).toContain('https://github.com/Tickmint/show-chart');
+      expect(loadingBlock).toContain('Loading...');
+      expect(loadingBlock).toContain('target="_blank"');
+      expect(loadingBlock).toContain('rel="noopener noreferrer"');
     });
   });
 });

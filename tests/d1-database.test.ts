@@ -104,6 +104,37 @@ describe('Cloudflare D1 Database Service & Multi-Scenario Bundle Loading', () =>
         }),
       ).rejects.toThrow('D1 query execution error: no such table: cases');
     });
+
+    it('calls same-origin /api/cloudflare/d1/query without Authorization header when customConfig is omitted', async () => {
+      const mockRows = [{ id: 'case-1', name: 'EUR/USD Setup' }];
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          result: [{ success: true, results: mockRows }],
+        }),
+      } as unknown as Response);
+      globalThis.fetch = fetchMock;
+
+      const rows = await queryD1<{ id: string; name: string }>(
+        'SELECT id, name FROM cases WHERE id = ?',
+        ['case-1'],
+      );
+
+      expect(rows).toEqual(mockRows);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith('/api/cloudflare/d1/query', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sql: 'SELECT id, name FROM cases WHERE id = ?',
+          params: ['case-1'],
+        }),
+      });
+    });
   });
 
   describe('fetchCaseWithItemsFromD1', () => {

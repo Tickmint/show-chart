@@ -14,13 +14,6 @@ Tài liệu này cung cấp toàn bộ quy trình thiết lập từ A đến Z 
    - 2.4. [Tạo Token Deploy Cloudflare Pages](#24-tạo-token-deploy-cloudflare-pages)
 3. [Cấu Hình GitHub Secrets & File .env](#3-cấu-hình-github-secrets--file-env)
 4. [Rate Limiting Theo IP Cho Subdomain *.pages.dev (Tích Hợp Sẵn Trong Code)](#4-rate-limiting-theo-ip-cho-subdomain-pagesdev-tích-hợp-sẵn-trong-code)
-   - 4.1. [Cơ Chế Hoạt Động Trong Mã Nguồn](#41-cơ-chế-hoạt-động-trong-mã-nguồn)
-   - 4.2. [Tùy Chỉnh Ngưỡng Rate Limit Trên Cloudflare Pages Dashboard](#42-tùy-chỉnh-ngưỡng-rate-limit-trên-cloudflare-pages-dashboard)
-   - 4.3. [Cơ Chế Bảo Vệ D1 Database & R2 Storage (D1 & R2 Rate Limiting)](#43-cơ-chế-bảo-vệ-d1-database--r2-storage-d1--r2-rate-limiting)
-5. [Cache Tự Động Gói `.json.gz` (Giảm Request & Tiết Kiệm R2 Limit)](#5-cache-tự-động-gói-jsongz-giảm-request--tiết-kiệm-r2-limit)
-   - 5.1. [Cơ Chế Cache Tự Động Tích Hợp Sẵn (Không Cần Cài Đặt)](#51-cơ-chế-cache-tự-động-tích-hợp-sẵn-không-cần-cài-đặt)
-   - 5.2. [Làm Mới Cache Khi Cập Nhật Dữ Liệu](#52-làm-mới-cache-khi-cập-nhật-dữ-liệu)
-6. [Quy Trình Vận Hành & CI/CD](#6-quy-trình-vận-hành--cicd)
 
 ---
 
@@ -112,58 +105,3 @@ Bạn có thể thay đổi số lượng request tối đa hoặc thời gian g
 | `RATE_LIMIT_WINDOW_SECONDS`         | Plaintext   | `60`             | Độ dài khung thời gian tính bằng giây (ví dụ: `60` cho 1 phút).           |
 
 4. Bấm **Save and deploy** (hoặc lưu lại). Ở lượt deploy tiếp theo hoặc request kế tiếp, Pages Functions sẽ tự động áp dụng thông số mới.
-
----
-
-### 4.3. Cơ Chế Bảo Vệ D1 Database & R2 Storage (D1 & R2 Rate Limiting)
-
-Nhiều người dùng băn khoăn: _Hạn ngạch 20 request/phút có áp dụng cho R2 và D1 không? Có phải vào web thành công xong thì R2 và D1 vào không giới hạn?_
-
-👉 **Cơ chế thực tế**:
-
-1. **Bảo vệ toàn diện D1 và R2**:
-   - Toàn bộ thao tác truy vấn D1 (`POST /api/cloudflare/.../d1/database/.../query`) và đọc dữ liệu nến từ R2 (`GET /api/cloudflare/.../r2/buckets/.../objects/...`) **đều bắt buộc đi qua Pages Functions** (`/api/cloudflare/*`).
-   - Do đó, **Rate Limit 20 request/phút áp dụng trực tiếp lên mọi lượt gọi vào D1 và R2**.
-2. **Không có chuyện "vào web xong thì R2/D1 không giới hạn"**:
-   - Dù người dùng đã tải trang web xong, mỗi lần ứng dụng lấy danh sách case từ D1 hoặc tải file nến `.json.gz` từ R2, request đó **đều bị tính vào hạn ngạch 20 request/phút của IP đó**. Nếu vượt quá 20 request, các lượt gọi D1/R2 tiếp theo sẽ lập tức bị chặn với mã `429 Too Many Requests`.
-3. **Tối ưu trải nghiệm xem Chart**:
-   - Khi xem một kịch bản nến, ứng dụng chỉ tốn 1 request D1 (lấy metadata) + 1 request R2 (tải file nến nén `.json.gz`).
-   - Việc chuyển đổi giữa các khung thời gian (`D1`, `H4`, `H1`, `M15`, `M5`, `M2`) được tính toán 100% tại Client (trình duyệt) trên dữ liệu đã tải trong RAM, **hoàn toàn không gửi thêm request nào về D1 hay R2**.
-   - Do đó, hạn mức 20 request/phút cho phép một người dùng xem và chuyển đổi tới **10 case khác nhau trong 1 phút** mà không hề bị nghẽn!
-4. **Chống gọi API thuần (Scraper / Postman / cURL)**:
-   - Vì API proxy `/api/cloudflare/*` là đường dẫn duy nhất để truy cập dữ liệu, bất kỳ ai cố tình gửi request thuần từ bên ngoài (không qua web) cũng đều bị chặn chặt chẽ ở ngưỡng 20 request/phút/IP.
-
----
-
-## 5. Cache Tự Động Gói `.json.gz` (Giảm Request & Tiết Kiệm R2 Limit)
-
-### 5.1. Cơ Chế Cache Tự Động Tích Hợp Sẵn (Không Cần Cài Đặt)
-
-Hệ thống đã tích hợp sẵn cơ chế cache tự động cho các gói dữ liệu `.json.gz` ngay trong mã nguồn — **không cần cấu hình hay cài đặt thêm bất kỳ gì**:
-
-1. **Cache phía trình duyệt (`src/utils/cloudCaseService.ts`):**
-   - Trong `fetchR2ChartData`, gói `.json.gz` sau khi tải lần đầu được lưu vào bộ nhớ RAM (`memoryChartCache`) và **Browser Cache API** (`tickmint-r2-chart-cache-v1`) trong **24 giờ**.
-   - Khi người dùng bấm F5, mở lại link hoặc chuyển qua lại giữa các case, dữ liệu được đọc thẳng từ máy người dùng — **0 request lên server và 0 request vào R2**, hoạt động trực tiếp trên `*.pages.dev`.
-2. **Header `Cache-Control` tại Proxy (`functions/api/cloudflare/[[path]].ts`):**
-   - Mọi request đọc R2 (`GET`) thành công đều tự động trả về header `Cache-Control: public, max-age=86400` (24 giờ) để trình duyệt tái sử dụng response từ disk cache.
-
----
-
-### 5.2. Làm Mới Cache Khi Cập Nhật Dữ Liệu
-
-Khi cần cập nhật nội dung một file chart đã phát hành:
-
-- **Khuyên dùng — Đổi tên file theo phiên bản:** Upload file mới (ví dụ `cases-data/AUD_USD_case_05_v2.json.gz` hoặc dùng UUID mới) và cập nhật cột `r2_key` trong bảng `case_items` của D1. Do `r2_key` thay đổi, trình duyệt sẽ tự động tải bản mới ngay lập tức mà không dính cache 24 giờ của bản cũ.
-
----
-
-## 6. Quy Trình Vận Hành & CI/CD
-
-Dự án đã được tự động hóa hoàn toàn với GitHub Actions:
-
-1. **Pull Request (PR Check)**:
-   - Khi có PR mở vào nhánh `main`, workflow `.github/workflows/pr-check.yml` sẽ tự động chạy toàn bộ quy trình kiểm thử `npm run verify` (typecheck, lint, rules verify, unit tests, build).
-2. **Tự Động Build & Deploy (Production)**:
-   - Khi PR được merge vào nhánh `main`, workflow `.github/workflows/deploy.yml` sẽ tự động build và xuất bản bản mới lên Cloudflare Pages thông qua `wrangler-action`.
-3. **Tự Động Xóa Nhánh Đã Merge**:
-   - Workflow `.github/workflows/delete-merged-branch.yml` sẽ tự động dọn dẹp nhánh tính năng sau khi PR đã merge thành công vào `main`.
