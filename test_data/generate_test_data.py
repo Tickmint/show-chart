@@ -760,6 +760,60 @@ def create_forex_dataset(
                             "color": "#ef4444"
                         }
                     ]
+                },
+                # Long Position (Immediate entry at HL2, targets HH3)
+                {
+                    "id": f"m5-{pair_slug}-pos-long-tp",
+                    "type": "position",
+                    "side": "long",
+                    "color": "#22c55e",
+                    "element": "M5 Market Structure Long Position (HL2 -> HH3)",
+                    "displayName": "M5 Long Position (HL2 -> HH3)",
+                    "description": "M5 Long Position from HL2 targeting HH3",
+                    "timeframe": "M5",
+                    "sourceTimeframe": "M5",
+                    "fromTime": m5_hl2["time"],
+                    "toTime": m5_hh3["time"],
+                    "entryPrice": round(m5_hl2["open"], decimals),
+                    "stopLoss": round(m5_hl2["low"] - volatility * 1.5, decimals),
+                    "takeProfit": round(m5_hh3["high"], decimals),
+                    "visible": True
+                },
+                # Short Position (Pending / Missed at elevated price above LH5)
+                {
+                    "id": f"m5-{pair_slug}-pos-short-missed",
+                    "type": "position",
+                    "side": "short",
+                    "color": "#ef4444",
+                    "element": "M5 Market Structure Short Position (Missed Limit)",
+                    "displayName": "M5 Short Position (Missed Limit)",
+                    "description": "M5 Short Limit above LH5 that expires unfilled",
+                    "timeframe": "M5",
+                    "sourceTimeframe": "M5",
+                    "fromTime": m5_lh5["time"],
+                    "toTime": m5_ll6["time"],
+                    "entryPrice": round(m5_hh3["high"] * 1.003, decimals),
+                    "stopLoss": round(m5_hh3["high"] * 1.005, decimals),
+                    "takeProfit": round(m5_ll6["low"], decimals),
+                    "visible": True
+                },
+                # Hidden Position (Tests visible=False override)
+                {
+                    "id": f"m5-{pair_slug}-pos-hidden",
+                    "type": "short",
+                    "side": "short",
+                    "color": "#ef4444",
+                    "element": "M5 Market Structure Short Position (Hidden Override)",
+                    "displayName": "M5 Short Position (Hidden)",
+                    "description": "M5 Short Position with visible=False default override",
+                    "timeframe": "M5",
+                    "sourceTimeframe": "M5",
+                    "fromTime": m5_lh5["time"],
+                    "toTime": m5_ll6["time"],
+                    "entryPrice": round(m5_lh5["open"], decimals),
+                    "stopLoss": round(m5_lh5["high"] + volatility * 1.5, decimals),
+                    "takeProfit": round(m5_ll6["low"], decimals),
+                    "visible": False
                 }
             ]
         },
@@ -1286,7 +1340,7 @@ def save_test_dataset(data: Dict[str, Any], output_dir: str):
         except OSError:
             pass
 
-    json_bytes = json.dumps(data, indent=2).encode("utf-8")
+    json_bytes = json.dumps(data, separators=(",", ":")).encode("utf-8")
     with gzip.open(gz_path, "wb", compresslevel=9) as gz_f:
         gz_f.write(json_bytes)
 

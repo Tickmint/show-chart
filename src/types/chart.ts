@@ -69,9 +69,22 @@ export interface Candle {
 }
 
 export type DrawingType =
-  'line' | 'box' | 'zone' | 'poi' | 'keyLevel' | 'pibo' | 'fibonacci';
+  | 'line'
+  | 'box'
+  | 'zone'
+  | 'poi'
+  | 'keyLevel'
+  | 'pibo'
+  | 'fibonacci'
+  | 'position'
+  | 'long'
+  | 'short'
+  | 'trade';
 export type PriceOption = 'high' | 'low' | 'open' | 'close' | number;
 export type LineDirection = 'up' | 'down';
+export type PositionSide = 'long' | 'short';
+export type PositionOrderType = 'market' | 'limit' | 'stop';
+export type PositionStatus = 'pending' | 'open' | 'tp' | 'sl' | 'missed';
 
 export interface BaseDrawing {
   id: string;
@@ -187,7 +200,32 @@ export interface PiboDrawing extends BaseDrawing {
 
 export type FibonacciDrawing = PiboDrawing;
 
-export type Drawing = LineDrawing | ZoneDrawing | PoiDrawing | PiboDrawing;
+export interface PositionDrawing extends BaseDrawing {
+  type: 'position' | 'long' | 'short' | 'trade';
+  side: PositionSide;
+  orderType?: PositionOrderType;
+  entryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  mode?: 'infinite' | 'finite';
+  isInfinite?: boolean;
+  candleCount?: number;
+  targetCandleCount?: number;
+  profitColor?: string;
+  lossColor?: string;
+  entryLineColor?: string;
+  indicatorColor?: string;
+  showIndicator?: boolean;
+  showLabels?: boolean;
+  status?: PositionStatus;
+  filledTime?: number | string;
+  closedTime?: number | string;
+  exitPrice?: number;
+  label?: string;
+}
+
+export type Drawing =
+  LineDrawing | ZoneDrawing | PoiDrawing | PiboDrawing | PositionDrawing;
 
 export function isLineDrawing(drawing: Drawing): drawing is LineDrawing {
   return drawing.type === 'line';
@@ -212,6 +250,17 @@ export function isPiboDrawing(drawing: Drawing): drawing is PiboDrawing {
 }
 
 export const isFibonacciDrawing = isPiboDrawing;
+
+export function isPositionDrawing(
+  drawing: Drawing,
+): drawing is PositionDrawing {
+  return (
+    drawing.type === 'position' ||
+    drawing.type === 'long' ||
+    drawing.type === 'short' ||
+    drawing.type === 'trade'
+  );
+}
 
 export interface ChartElement {
   id: string;

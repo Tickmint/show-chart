@@ -19,6 +19,10 @@ import {
   type CandleMutationPatch,
   type StepTimeframePatch,
   type ChartReplayStep,
+  type PositionDrawing,
+  type PositionOrderType,
+  type PositionSide,
+  type PositionStatus,
 } from '../types/chart.js';
 import { getTimeframeConversionRatio } from './timeframeService.js';
 
@@ -482,16 +486,29 @@ export function normalizeDrawings(
     const rawType =
       typeof d.type === 'string' ? d.type.toLowerCase().trim() : '';
 
+    const isPosition =
+      rawType === 'position' ||
+      rawType === 'long' ||
+      rawType === 'short' ||
+      rawType === 'trade' ||
+      rawType === 'order' ||
+      rawType === 'long_position' ||
+      rawType === 'short_position' ||
+      (d.entryPrice !== undefined &&
+        (d.stopLoss !== undefined || d.takeProfit !== undefined));
+
     const isPibo =
-      rawType === 'pibo' ||
-      rawType === 'fibonacci' ||
-      rawType === 'fib' ||
-      rawType === 'pibonacci' ||
-      Boolean(d.isPibo) ||
-      Boolean(d.isFibonacci) ||
-      Boolean(d.pibo);
+      !isPosition &&
+      (rawType === 'pibo' ||
+        rawType === 'fibonacci' ||
+        rawType === 'fib' ||
+        rawType === 'pibonacci' ||
+        Boolean(d.isPibo) ||
+        Boolean(d.isFibonacci) ||
+        Boolean(d.pibo));
 
     const isKeyLevel =
+      !isPosition &&
       !isPibo &&
       (rawType === 'keylevel' ||
         rawType === 'key_level' ||
@@ -501,6 +518,7 @@ export function normalizeDrawings(
         Boolean(d.keyLevel));
 
     const isZoneOrBox =
+      !isPosition &&
       !isPibo &&
       !isKeyLevel &&
       (rawType === 'box' ||
@@ -539,6 +557,176 @@ export function normalizeDrawings(
           ? d.elementId.trim()
           : group ||
             (sourceTimeframe ? `Timeframe ${sourceTimeframe}` : 'Common'));
+
+    if (isPosition) {
+      const id =
+        typeof d.id === 'string'
+          ? d.id
+          : `pos-${sourceTimeframe || 'common'}-${index + 1}-${Math.random().toString(36).slice(2, 7)}`;
+
+      const entryPrice = Number(d.entryPrice ?? d.entry ?? 0);
+      const stopLoss = Number(d.stopLoss ?? d.sl ?? entryPrice);
+      const takeProfit = Number(d.takeProfit ?? d.tp ?? entryPrice);
+
+      const rawSide =
+        typeof d.side === 'string'
+          ? d.side.toLowerCase().trim()
+          : typeof d.direction === 'string'
+            ? d.direction.toLowerCase().trim()
+            : '';
+
+      const side: PositionSide =
+        rawSide === 'short' ||
+        rawSide === 'sell' ||
+        rawSide === 'down' ||
+        rawType === 'short' ||
+        rawType === 'short_position'
+          ? 'short'
+          : rawSide === 'long' ||
+              rawSide === 'buy' ||
+              rawSide === 'up' ||
+              rawType === 'long' ||
+              rawType === 'long_position'
+            ? 'long'
+            : takeProfit < entryPrice
+              ? 'short'
+              : 'long';
+
+      const fromTime =
+        d.fromTime !== undefined
+          ? normalizeTimestamp(d.fromTime as number | string)
+          : d.startTime !== undefined
+            ? normalizeTimestamp(d.startTime as number | string)
+            : d.time !== undefined
+              ? normalizeTimestamp(d.time as number | string)
+              : undefined;
+
+      const toTime =
+        d.toTime !== undefined
+          ? normalizeTimestamp(d.toTime as number | string)
+          : d.endTime !== undefined
+            ? normalizeTimestamp(d.endTime as number | string)
+            : undefined;
+
+      const candleCount =
+        typeof d.candleCount === 'number'
+          ? d.candleCount
+          : typeof d.targetCandleCount === 'number'
+            ? d.targetCandleCount
+            : undefined;
+
+      const isInfinite =
+        typeof d.isInfinite === 'boolean'
+          ? d.isInfinite
+          : d.mode === 'infinite'
+            ? true
+            : d.mode === 'finite'
+              ? false
+              : toTime === undefined && candleCount === undefined;
+
+      const mode =
+        d.mode === 'finite' || d.mode === 'infinite'
+          ? d.mode
+          : isInfinite
+            ? 'infinite'
+            : 'finite';
+
+      const rawOrderType =
+        typeof d.orderType === 'string'
+          ? d.orderType.toLowerCase().trim()
+          : undefined;
+      const orderType: PositionOrderType | undefined =
+        rawOrderType === 'market' ||
+        rawOrderType === 'limit' ||
+        rawOrderType === 'stop'
+          ? rawOrderType
+          : undefined;
+
+      const rawStatus =
+        typeof d.status === 'string'
+          ? d.status.toLowerCase().trim()
+          : undefined;
+      const status: PositionStatus | undefined =
+        rawStatus === 'pending' ||
+        rawStatus === 'open' ||
+        rawStatus === 'tp' ||
+        rawStatus === 'sl' ||
+        rawStatus === 'missed'
+          ? rawStatus
+          : undefined;
+
+      const normalizedType: PositionDrawing['type'] =
+        rawType === 'long' || rawType === 'short' || rawType === 'trade'
+          ? rawType
+          : 'position';
+
+      const posItem: PositionDrawing = {
+        id,
+        type: normalizedType,
+        side,
+        orderType,
+        entryPrice,
+        stopLoss,
+        takeProfit,
+        mode,
+        isInfinite,
+        candleCount,
+        targetCandleCount: candleCount,
+        color:
+          typeof d.color === 'string'
+            ? d.color
+            : side === 'long'
+              ? '#22c55e'
+              : '#ef4444',
+        profitColor:
+          typeof d.profitColor === 'string' ? d.profitColor : undefined,
+        lossColor: typeof d.lossColor === 'string' ? d.lossColor : undefined,
+        entryLineColor:
+          typeof d.entryLineColor === 'string' ? d.entryLineColor : undefined,
+        indicatorColor:
+          typeof d.indicatorColor === 'string' ? d.indicatorColor : undefined,
+        showIndicator:
+          d.showIndicator !== undefined ? Boolean(d.showIndicator) : true,
+        showLabels: d.showLabels !== undefined ? Boolean(d.showLabels) : true,
+        status,
+        filledTime:
+          d.filledTime !== undefined
+            ? normalizeTimestamp(d.filledTime as number | string)
+            : undefined,
+        closedTime:
+          d.closedTime !== undefined
+            ? normalizeTimestamp(d.closedTime as number | string)
+            : undefined,
+        exitPrice: typeof d.exitPrice === 'number' ? d.exitPrice : undefined,
+        label:
+          typeof d.label === 'string'
+            ? d.label
+            : typeof d.text === 'string'
+              ? d.text
+              : undefined,
+        element: elementName,
+        group,
+        displayName,
+        fromTime,
+        toTime,
+        fromCandleIndex:
+          typeof d.fromCandleIndex === 'number' ? d.fromCandleIndex : undefined,
+        toCandleIndex:
+          typeof d.toCandleIndex === 'number' ? d.toCandleIndex : undefined,
+        stretch,
+        visible,
+        description:
+          typeof d.description === 'string' ? d.description : undefined,
+        sourceTimeframe:
+          typeof d.sourceTimeframe === 'string' &&
+          d.sourceTimeframe.trim() !== ''
+            ? d.sourceTimeframe.trim()
+            : typeof d.timeframe === 'string' && d.timeframe.trim() !== ''
+              ? d.timeframe.trim()
+              : sourceTimeframe,
+      };
+      return posItem;
+    }
 
     if (isPibo) {
       const id =

@@ -1234,6 +1234,7 @@ export const App: React.FC = () => {
             onPriceScaleWidthChange={setPriceScaleWidth}
             isNewsVisible={isNewsVisible}
             viewportResetKey={`${activeCaseKey}::${currentTimeframe}`}
+            isReplayPlaying={isPlaying}
           />
         </Suspense>
       </main>

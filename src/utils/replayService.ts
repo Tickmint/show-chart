@@ -68,7 +68,14 @@ function normalizePatchedDrawing(
   const merged = { ...existing, ...patch } as Record<string, unknown>;
   const type = merged.type;
 
-  if (type === 'poi' || type === 'keyLevel') {
+  if (
+    type === 'poi' ||
+    type === 'keyLevel' ||
+    type === 'position' ||
+    type === 'long' ||
+    type === 'short' ||
+    type === 'trade'
+  ) {
     if (patch.mode === 'finite' && patch.isInfinite === undefined) {
       merged.isInfinite = false;
     } else if (patch.isInfinite === false && patch.mode === undefined) {
@@ -203,10 +210,16 @@ function mergeNews(
   return result;
 }
 
-function upsertCandles(candles: Candle[], incomingCandles: Candle[]): void {
+function upsertCandles(
+  candles: Candle[],
+  incomingCandles: Candle[],
+  indexByTime?: Map<number, number>,
+): void {
   let needsSort = false;
   for (const incoming of incomingCandles) {
-    const existingIdx = candles.findIndex((c) => c.time === incoming.time);
+    const existingIdx = indexByTime
+      ? (indexByTime.get(incoming.time) ?? -1)
+      : candles.findIndex((c) => c.time === incoming.time);
     if (existingIdx >= 0) {
       const existing = candles[existingIdx]!;
       const mergedLabels = mergeLabels(existing.labels, incoming.labels);
@@ -233,22 +246,35 @@ function upsertCandles(candles: Candle[], incomingCandles: Candle[]): void {
       ) {
         needsSort = true;
       }
+      const newIdx = candles.length;
       candles.push(cloned);
+      if (indexByTime) {
+        indexByTime.set(cloned.time, newIdx);
+      }
     }
   }
   if (needsSort) {
     candles.sort((a, b) => a.time - b.time);
+    if (indexByTime) {
+      indexByTime.clear();
+      for (let i = 0; i < candles.length; i++) {
+        indexByTime.set(candles[i]!.time, i);
+      }
+    }
   }
 }
 
 function applyCandleUpdates(
   candles: Candle[],
   updates: CandleMutationPatch[],
+  indexByTime?: Map<number, number>,
 ): void {
   for (const patch of updates) {
     const targetTime = Number(patch.time);
     if (!Number.isFinite(targetTime)) continue;
-    const idx = candles.findIndex((c) => c.time === targetTime);
+    const idx = indexByTime
+      ? (indexByTime.get(targetTime) ?? -1)
+      : candles.findIndex((c) => c.time === targetTime);
     if (idx < 0) continue;
 
     const existing = candles[idx]!;
@@ -336,6 +362,11 @@ function applyCandleUpdates(
   }
 }
 
+const stepSnapshotCache = new WeakMap<
+  ForexChartData,
+  Map<number, ForexChartData>
+>();
+
 export function resolveChartDataAtStep(
   baseData: ForexChartData,
   stepIndex: number,
@@ -349,25 +380,46 @@ export function resolveChartDataAtStep(
     return baseData;
   }
 
-  const commonDrawings = baseData.commonDrawings
-    ? baseData.commonDrawings.map((d) => ({ ...d }))
+  let cacheForData = stepSnapshotCache.get(baseData);
+  if (!cacheForData) {
+    cacheForData = new Map();
+    stepSnapshotCache.set(baseData, cacheForData);
+  }
+
+  const cachedExact = cacheForData.get(targetStep);
+  if (cachedExact) {
+    return cachedExact;
+  }
+
+  let startStep = 0;
+  let sourceData: ForexChartData = baseData;
+  for (const [stepNum, snap] of cacheForData.entries()) {
+    if (stepNum < targetStep && stepNum > startStep) {
+      startStep = stepNum;
+      sourceData = snap;
+    }
+  }
+
+  const commonDrawings = sourceData.commonDrawings
+    ? sourceData.commonDrawings.map((d) => ({ ...d }))
     : [];
 
   const timeframes: Record<string, TimeframeData> = {};
-  for (const [tfKey, tfVal] of Object.entries(baseData.timeframes || {})) {
+  const indexMaps: Record<string, Map<number, number>> = {};
+  for (const [tfKey, tfVal] of Object.entries(sourceData.timeframes || {})) {
+    const candlesCopy = tfVal.candles ? tfVal.candles.slice() : [];
+    const idxMap = new Map<number, number>();
+    for (let k = 0; k < candlesCopy.length; k++) {
+      idxMap.set(candlesCopy[k]!.time, k);
+    }
+    indexMaps[tfKey] = idxMap;
     timeframes[tfKey] = {
-      candles: tfVal.candles
-        ? tfVal.candles.map((c) => ({
-            ...c,
-            ...(c.labels ? { labels: c.labels.map((l) => ({ ...l })) } : {}),
-            ...(c.news ? { news: c.news.map((n) => ({ ...n })) } : {}),
-          }))
-        : [],
+      candles: candlesCopy,
       drawings: tfVal.drawings ? tfVal.drawings.map((d) => ({ ...d })) : [],
     };
   }
 
-  for (let i = 0; i < targetStep; i++) {
+  for (let i = startStep; i < targetStep; i++) {
     const step = baseData.steps[i];
     if (!step) continue;
 
@@ -380,21 +432,23 @@ export function resolveChartDataAtStep(
         if (!tfPatch) continue;
         if (!timeframes[tfKey]) {
           timeframes[tfKey] = { candles: [], drawings: [] };
+          indexMaps[tfKey] = new Map<number, number>();
         }
         const tfData = timeframes[tfKey]!;
+        const idxMap = indexMaps[tfKey]!;
         if (!tfData.drawings) {
           tfData.drawings = [];
         }
 
         if (Array.isArray(tfPatch.candles) && tfPatch.candles.length > 0) {
-          upsertCandles(tfData.candles, tfPatch.candles);
+          upsertCandles(tfData.candles, tfPatch.candles, idxMap);
         }
 
         if (
           Array.isArray(tfPatch.candleUpdates) &&
           tfPatch.candleUpdates.length > 0
         ) {
-          applyCandleUpdates(tfData.candles, tfPatch.candleUpdates);
+          applyCandleUpdates(tfData.candles, tfPatch.candleUpdates, idxMap);
         }
 
         if (tfPatch.drawings) {
@@ -409,11 +463,13 @@ export function resolveChartDataAtStep(
     }
   }
 
-  return {
+  const resolved: ForexChartData = {
     ...baseData,
     commonDrawings,
     timeframes,
   };
+  cacheForData.set(targetStep, resolved);
+  return resolved;
 }
 
 export const REPLAY_SPEED_OPTIONS = [0.5, 1, 2, 3, 5, 10] as const;
