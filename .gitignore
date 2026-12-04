@@ -101,7 +101,6 @@ yarn-error.log
 /packages/graphql
 build/config\.gypi
 .npmrc
-pnpm-lock.yaml
 /.history
 .env.local
 .env.development.local

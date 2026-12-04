@@ -124,21 +124,21 @@ describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
     expect(pkg.scripts?.['prepare:test-data']).toBe(
       'node test_data/ensure-test-data.mjs',
     );
-    expect(pkg.scripts?.test).toBe('npm run prepare:test-data && vitest run');
-    expect(pkg.scripts?.verify).toContain('npm run test');
+    expect(pkg.scripts?.test).toBe('pnpm run prepare:test-data && vitest run');
+    expect(pkg.scripts?.verify).toContain('pnpm run test');
 
     const prCheckWorkflow = fs.readFileSync(
       path.join(root, '.github', 'workflows', 'pr-check.yml'),
       'utf8',
     );
-    expect(prCheckWorkflow).toContain('npm run prepare:test-data');
-    expect(prCheckWorkflow).toContain('npm run verify');
+    expect(prCheckWorkflow).toContain('pnpm run prepare:test-data');
+    expect(prCheckWorkflow).toContain('pnpm run verify');
 
     const deployWorkflow = fs.readFileSync(
       path.join(root, '.github', 'workflows', 'deploy.yml'),
       'utf8',
     );
-    expect(deployWorkflow).toContain('npm run prepare:test-data');
-    expect(deployWorkflow).toContain('npm run verify');
+    expect(deployWorkflow).toContain('pnpm run prepare:test-data');
+    expect(deployWorkflow).toContain('pnpm run verify');
   });
 });
