@@ -8,7 +8,12 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const root = path.resolve(__dirname, '..');
-const ensureScriptPath = path.join(root, 'test_data', 'ensure-test-data.mjs');
+const ensureScriptPath = path.join(
+  root,
+  'tests',
+  'fixtures',
+  'ensure-test-data.mjs',
+);
 
 const REQUIRED_FIXTURES = [
   'EUR_USD_test_data.json.gz',
@@ -122,7 +127,7 @@ describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
     ) as { scripts?: Record<string, string> };
 
     expect(pkg.scripts?.['prepare:test-data']).toBe(
-      'node test_data/ensure-test-data.mjs',
+      'node tests/fixtures/ensure-test-data.mjs',
     );
     expect(pkg.scripts?.test).toBe('pnpm run prepare:test-data && vitest run');
     expect(pkg.scripts?.verify).toContain('pnpm run test');

@@ -134,7 +134,12 @@ describe('Candle News Feature (Circle N Under Candle & Multi-News Support)', () 
 
   describe('Test 3: Generated Test Data Verification for News Items', () => {
     it('should contain random news events with varying count (0, 1, or multiple) in EUR_USD_test_data.json.gz', () => {
-      const gzPath = path.join(root, 'test_data', 'EUR_USD_test_data.json.gz');
+      const gzPath = path.join(
+        root,
+        'tests',
+        'fixtures',
+        'EUR_USD_test_data.json.gz',
+      );
       expect(fs.existsSync(gzPath)).toBe(true);
 
       const content = JSON.parse(

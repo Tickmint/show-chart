@@ -325,7 +325,12 @@ describe('Candle Callout Labels Feature (Callout Block, Candle Clearance & Defau
 
   describe('Test 3: Generated Test Data Verification for Labels', () => {
     it('should contain random labels with both true and false default visibility in EUR_USD_test_data.json.gz', () => {
-      const gzPath = path.join(root, 'test_data', 'EUR_USD_test_data.json.gz');
+      const gzPath = path.join(
+        root,
+        'tests',
+        'fixtures',
+        'EUR_USD_test_data.json.gz',
+      );
       const content = JSON.parse(
         zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8'),
       );

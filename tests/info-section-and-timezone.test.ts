@@ -153,7 +153,12 @@ describe('Chart Info Section & Timezone Verification', () => {
 
   describe('Test 4: Real Generated Test Datasets Verification', () => {
     it('should verify that EUR_USD_test_data.json.gz does not precompute time range and dynamically computes it', async () => {
-      const gzPath = path.join(root, 'test_data', 'EUR_USD_test_data.json.gz');
+      const gzPath = path.join(
+        root,
+        'tests',
+        'fixtures',
+        'EUR_USD_test_data.json.gz',
+      );
       const fileBuffer = fs.readFileSync(gzPath);
       const file = new File([fileBuffer], 'EUR_USD_test_data.json.gz', {
         type: 'application/gzip',

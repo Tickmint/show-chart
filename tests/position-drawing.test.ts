@@ -618,7 +618,12 @@ describe('Long/Short Position Drawing (SL/TP, Order Type Inference, OHLC Lifecyc
 
   describe('Test Data Fixture Verification', () => {
     it('EUR_USD_test_data.json.gz contains valid position drawings including visible override', () => {
-      const gzPath = path.join(root, 'test_data', 'EUR_USD_test_data.json.gz');
+      const gzPath = path.join(
+        root,
+        'tests',
+        'fixtures',
+        'EUR_USD_test_data.json.gz',
+      );
       const raw = JSON.parse(
         pako.ungzip(fs.readFileSync(gzPath), { to: 'string' }),
       );

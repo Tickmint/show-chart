@@ -13,7 +13,7 @@
     "format": "prettier --write --cache --cache-strategy content --log-level warn .",
     "verify:rules": "node verify-script/main.mjs",
     "strip:comments": "node verify-script/general/remove-comments.mjs",
-    "prepare:test-data": "node test_data/ensure-test-data.mjs",
+    "prepare:test-data": "node tests/fixtures/ensure-test-data.mjs",
     "test": "pnpm run prepare:test-data && vitest run",
     "verify": "pnpm run typecheck && pnpm run verify:rules && pnpm run strip:comments && pnpm run lint && pnpm run format && pnpm run test && pnpm run build",
     "prepare": "husky"

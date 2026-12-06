@@ -24,7 +24,6 @@ import os
 import sys
 import json
 import gzip
-import zlib
 import random
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timezone
@@ -297,6 +296,31 @@ def generate_base_m1_candles(
     return candles
 
 
+def aggregate_chunk(chunk: List[Dict[str, Any]], decimals: int) -> Dict[str, Any]:
+    """Aggregates a contiguous chunk of base candles into a single higher-TF candle."""
+    c_time = chunk[0]["time"]
+    c_open = chunk[0]["open"]
+    c_high = max(c["high"] for c in chunk)
+    c_low = min(c["low"] for c in chunk)
+    c_close = chunk[-1]["close"]
+
+    cand_data: Dict[str, Any] = {
+        "time": c_time,
+        "open": round(c_open, decimals),
+        "high": round(c_high, decimals),
+        "low": round(c_low, decimals),
+        "close": round(c_close, decimals)
+    }
+
+    chunk_news = []
+    for c in chunk:
+        if "news" in c and c["news"]:
+            chunk_news.extend(c["news"])
+    if chunk_news:
+        cand_data["news"] = chunk_news
+    return cand_data
+
+
 def aggregate_candles(
     base_candles: List[Dict[str, Any]],
     group_size: int,
@@ -306,30 +330,8 @@ def aggregate_candles(
     aggregated = []
     for i in range(0, len(base_candles), group_size):
         chunk = base_candles[i:i + group_size]
-        if not chunk:
-            continue
-        c_time = chunk[0]["time"]
-        c_open = chunk[0]["open"]
-        c_high = max(c["high"] for c in chunk)
-        c_low = min(c["low"] for c in chunk)
-        c_close = chunk[-1]["close"]
-
-        cand_data: Dict[str, Any] = {
-            "time": c_time,
-            "open": round(c_open, decimals),
-            "high": round(c_high, decimals),
-            "low": round(c_low, decimals),
-            "close": round(c_close, decimals)
-        }
-
-        chunk_news = []
-        for c in chunk:
-            if "news" in c and c["news"]:
-                chunk_news.extend(c["news"])
-        if chunk_news:
-            cand_data["news"] = chunk_news
-
-        aggregated.append(cand_data)
+        if chunk:
+            aggregated.append(aggregate_chunk(chunk, decimals))
     return aggregated
 
 
@@ -457,18 +459,688 @@ def inject_random_news_and_labels(
     add_labels_to_candles(m1_candles, 12, "M1")
 
 
+MIN_REPLAY_STEP_COUNT = 600
+MAX_REPLAY_STEP_COUNT = 1000
+
+
+def build_replay_steps(
+    base_m1_candles: List[Dict[str, Any]],
+    pair_slug: str,
+    volatility: float,
+    decimals: int,
+    seed: int,
+    selected_timeframes: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Builds random 50-200 cumulative replay steps with forming candles across selected timeframes and drawing/news/label mutations."""
+    active_tfs = selected_timeframes if selected_timeframes else ["M5", "M2", "M1"]
+    primary_tf = active_tfs[0]
+    primary_prefix = primary_tf.lower()
+    primary_unit = {"M5": 300, "M2": 120, "M1": 60}[primary_tf]
+
+    rng = random.Random(seed + 777)
+    step_count = rng.randint(MIN_REPLAY_STEP_COUNT, MAX_REPLAY_STEP_COUNT)
+    candles_per_step = 3
+    total_future_m1 = step_count * candles_per_step
+
+    last_candle = base_m1_candles[-1]
+    start_time = last_candle["time"] + 60
+    start_price = last_candle["close"]
+
+    future_m1: List[Dict[str, Any]] = []
+    curr_p = start_price
+    curr_t = start_time
+    remaining = total_future_m1
+    leg_idx = 0
+    while remaining > 0:
+        leg_len = min(remaining, rng.randint(24, 36))
+        direction = 1 if leg_idx % 2 == 0 else -1
+        target_p = curr_p + direction * volatility * rng.uniform(1.8, 4.2)
+        leg = generate_smooth_swing(curr_p, target_p, leg_len, volatility * 0.9, decimals, curr_t, 60)
+        future_m1.extend(leg)
+        curr_p = leg[-1]["close"]
+        curr_t = leg[-1]["time"] + 60
+        remaining -= leg_len
+        leg_idx += 1
+
+    # Inject shaped swings for 24 position scenarios (8 order types x 3 variants)
+    # Each scenario occupies a 7-step window (21 M1 candles), starting at step 8 (offset 21 M1).
+    scenario_specs = [
+        ("buy-market", "long", "cancelled"),
+        ("buy-market", "long", "no-edit"),
+        ("buy-market", "long", "edited"),
+        ("sell-market", "short", "cancelled"),
+        ("sell-market", "short", "no-edit"),
+        ("sell-market", "short", "edited"),
+        ("buy-instant", "long", "cancelled"),
+        ("buy-instant", "long", "no-edit"),
+        ("buy-instant", "long", "edited"),
+        ("sell-instant", "short", "cancelled"),
+        ("sell-instant", "short", "no-edit"),
+        ("sell-instant", "short", "edited"),
+        ("buy-limit", "long", "cancelled"),
+        ("buy-limit", "long", "no-edit"),
+        ("buy-limit", "long", "edited"),
+        ("buy-stop", "long", "cancelled"),
+        ("buy-stop", "long", "no-edit"),
+        ("buy-stop", "long", "edited"),
+        ("sell-limit", "short", "cancelled"),
+        ("sell-limit", "short", "no-edit"),
+        ("sell-limit", "short", "edited"),
+        ("sell-stop", "short", "cancelled"),
+        ("sell-stop", "short", "no-edit"),
+        ("sell-stop", "short", "edited"),
+    ]
+
+    min_tick = 10 ** (-decimals)
+    # Ensure each 54-M1 window has clean range on start candle & directional excursion on middle candles
+    for sc_idx, (order_kind, _, _) in enumerate(scenario_specs):
+        add_step_idx = 10 + sc_idx * 22
+        base_m1_idx = (add_step_idx - 1) * candles_per_step
+        if base_m1_idx + 53 >= len(future_m1):
+            continue
+        # Ensure start candle has enough wick range for instant-entry (entry != open, low <= entry <= high)
+        c_start_m1 = future_m1[base_m1_idx]
+        c_start_m1["high"] = round(max(c_start_m1["high"], c_start_m1["open"] + max(volatility * 1.2, min_tick * 6)), decimals)
+        c_start_m1["low"] = round(min(c_start_m1["low"], c_start_m1["open"] - max(volatility * 1.2, min_tick * 6)), decimals)
+
+        # Shape middle M1 candles (offset +24..+42) so pending orders always have clean excursion beyond start candle
+        mid_start = base_m1_idx + 24
+        mid_end = base_m1_idx + 42
+        anchor_open = c_start_m1["open"]
+        if order_kind in ("buy-limit", "sell-stop"):
+            dip_low = round(anchor_open - max(volatility * 4.5, min_tick * 25), decimals)
+            for m_i in range(mid_start, mid_end + 1):
+                future_m1[m_i]["low"] = round(min(future_m1[m_i]["low"], dip_low), decimals)
+                future_m1[m_i]["close"] = round(min(future_m1[m_i]["close"], dip_low + volatility * 0.5), decimals)
+                future_m1[m_i]["high"] = max(future_m1[m_i]["high"], future_m1[m_i]["open"], future_m1[m_i]["close"])
+                future_m1[m_i]["low"] = min(future_m1[m_i]["low"], future_m1[m_i]["open"], future_m1[m_i]["close"])
+        elif order_kind in ("buy-stop", "sell-limit"):
+            spike_high = round(anchor_open + max(volatility * 4.5, min_tick * 25), decimals)
+            for m_i in range(mid_start, mid_end + 1):
+                future_m1[m_i]["high"] = round(max(future_m1[m_i]["high"], spike_high), decimals)
+                future_m1[m_i]["close"] = round(max(future_m1[m_i]["close"], spike_high - volatility * 0.5), decimals)
+                future_m1[m_i]["high"] = max(future_m1[m_i]["high"], future_m1[m_i]["open"], future_m1[m_i]["close"])
+                future_m1[m_i]["low"] = min(future_m1[m_i]["low"], future_m1[m_i]["open"], future_m1[m_i]["close"])
+
+    if len(future_m1) >= 6:
+        news_count = max(4, int(len(future_m1) * 0.12))
+        news_indices = sorted(
+            rng.sample(range(len(future_m1)), k=min(news_count, len(future_m1)))
+        )
+        for pos_idx, f_idx in enumerate(news_indices):
+            if pos_idx == 0:
+                num_items = 1
+            elif pos_idx == 1:
+                num_items = rng.choice([2, 3])
+            else:
+                num_items = rng.choices([1, 2, 3], weights=[0.65, 0.25, 0.10])[0]
+            items = rng.sample(NEWS_TEMPLATES, k=min(num_items, len(NEWS_TEMPLATES)))
+            future_m1[f_idx]["news"] = [
+                {
+                    "id": f"step-news-{pair_slug}-{future_m1[f_idx]['time']}-{k + 1}",
+                    "title": item["title"],
+                    "impact": item["impact"],
+                    "description": item["description"],
+                    "time": future_m1[f_idx]["time"] + k * 60,
+                }
+                for k, item in enumerate(items)
+            ]
+
+    all_m1 = base_m1_candles + future_m1
+    base_len = len(base_m1_candles)
+    cutoffs = [
+        base_len + (idx + 1) * candles_per_step
+        for idx in range(step_count)
+    ]
+
+    active_poi_id: Optional[str] = None
+    tf_group_sizes = {"M5": 5, "M2": 2, "M1": 1}
+    primary_group = tf_group_sizes[primary_tf]
+
+    def compute_tf_delta(prev_c: int, curr_c: int, group_size: int) -> List[Dict[str, Any]]:
+        if group_size == 1:
+            delta_m1: List[Dict[str, Any]] = []
+            for c in all_m1[prev_c:curr_c]:
+                entry: Dict[str, Any] = {
+                    "time": c["time"],
+                    "open": c["open"],
+                    "high": c["high"],
+                    "low": c["low"],
+                    "close": c["close"],
+                }
+                if c.get("news"):
+                    entry["news"] = c["news"]
+                delta_m1.append(entry)
+            return delta_m1
+        start_bucket = prev_c // group_size
+        end_bucket = (curr_c - 1) // group_size
+        return [
+            aggregate_chunk(
+                all_m1[b * group_size : min((b + 1) * group_size, curr_c)],
+                decimals,
+            )
+            for b in range(start_bucket, end_bucket + 1)
+        ]
+
+    prev_cutoff = base_len
+    prev_last_primary = aggregate_chunk(
+        all_m1[((base_len - 1) // primary_group) * primary_group : base_len],
+        decimals,
+    )
+
+    steps: List[Dict[str, Any]] = []
+    for step_idx, cutoff in enumerate(cutoffs, start=1):
+        step_time = all_m1[cutoff - 1]["time"]
+        patches_by_tf = {
+            tf: {"candles": compute_tf_delta(prev_cutoff, cutoff, tf_group_sizes[tf])}
+            for tf in active_tfs
+        }
+
+        primary_patch = patches_by_tf[primary_tf]
+        latest_primary = primary_patch["candles"][-1]
+        prev_primary = prev_last_primary
+
+        step_obj: Dict[str, Any] = {
+            "id": f"step-{step_idx}",
+            "time": step_time,
+            "timeframes": patches_by_tf,
+        }
+
+        if step_idx == 1:
+            # Step 1 intentionally omits title/description to test hidden label
+            zone_low = round(latest_primary["low"], decimals)
+            zone_high = round(latest_primary["high"] + volatility * 0.8, decimals)
+            primary_patch["drawings"] = {
+                "add": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-replay-zone-1",
+                        "type": "zone",
+                        "color": "#06b6d4",
+                        "fillColor": "rgba(6, 182, 212, 0.16)",
+                        "borderColor": "#06b6d4",
+                        "element": "Replay Liquidity Zone",
+                        "displayName": "Replay Liquidity Zone",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": latest_primary["time"],
+                        "toTime": latest_primary["time"] + primary_unit * 3,
+                        "topPrice": zone_high,
+                        "bottomPrice": zone_low,
+                        "label": "New Zone",
+                        "showLabel": True,
+                        "visible": True,
+                    }
+                ]
+            }
+            news_tpl = rng.choice(NEWS_TEMPLATES)
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addNews": [
+                        {
+                            "id": f"news-{pair_slug}-step1",
+                            "title": news_tpl["title"],
+                            "impact": news_tpl["impact"],
+                            "description": news_tpl["description"],
+                        }
+                    ],
+                }
+            ]
+        elif step_idx == 2:
+            step_obj["title"] = "POI Infinite -> Finite"
+            step_obj["description"] = f"{primary_tf} POI bị chạm và chuyển sang dạng hữu hạn, kèm nhãn mới."
+            primary_patch["drawings"] = {
+                "update": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-poi-infinite",
+                        "mode": "finite",
+                        "isInfinite": False,
+                        "toTime": latest_primary["time"],
+                        "text": "POI Mitigated (Finite)",
+                    }
+                ]
+            }
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addLabels": [
+                        {
+                            "id": f"lbl-{pair_slug}-step2",
+                            "text": "Mitigated",
+                            "position": "above",
+                            "pointPrice": "high",
+                            "color": "#f59e0b",
+                            "visible": True,
+                        }
+                    ],
+                }
+            ]
+        elif step_idx == 3:
+            # Step 3 omits title/description; hides old POI, bounds KeyLevel, adds line
+            primary_patch["drawings"] = {
+                "hide": [f"{primary_prefix}-{pair_slug}-poi-finite"],
+                "update": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-kl-infinite",
+                        "mode": "finite",
+                        "isInfinite": False,
+                        "toTime": latest_primary["time"],
+                        "color": "#ef4444",
+                        "text": "Key Level Ended",
+                    }
+                ],
+                "add": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-replay-line-3",
+                        "type": "line",
+                        "direction": "up",
+                        "color": "#10b981",
+                        "element": "Replay Impulse Line",
+                        "displayName": "Replay Impulse Line",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": prev_primary["time"],
+                        "toTime": latest_primary["time"],
+                        "fromPrice": "low",
+                        "toPrice": "high",
+                        "lineWidth": 2,
+                        "visible": True,
+                    }
+                ],
+            }
+        elif step_idx == step_count:
+            step_obj["title"] = "Final Target & News"
+            poi_low = round(latest_primary["low"] - volatility * 0.6, decimals)
+            poi_high = round(latest_primary["low"], decimals)
+            primary_patch["drawings"] = {
+                "add": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-replay-poi-final",
+                        "type": "poi",
+                        "mode": "infinite",
+                        "isInfinite": True,
+                        "color": "#ec4899",
+                        "element": "Replay Final Target POI",
+                        "displayName": "Replay Final Target POI",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": latest_primary["time"],
+                        "topPrice": poi_high,
+                        "bottomPrice": poi_low,
+                        "text": "Final Target POI",
+                        "visible": True,
+                    }
+                ]
+            }
+            news_tpl = rng.choice(NEWS_TEMPLATES)
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addNews": [
+                        {
+                            "id": f"news-{pair_slug}-step{step_idx}",
+                            "title": news_tpl["title"],
+                            "impact": news_tpl["impact"],
+                            "description": news_tpl["description"],
+                        }
+                    ],
+                }
+            ]
+        elif step_idx == 4:
+            step_obj["title"] = "Target POI Created"
+            poi_low = round(latest_primary["low"] - volatility * 0.6, decimals)
+            poi_high = round(latest_primary["low"], decimals)
+            active_poi_id = f"{primary_prefix}-{pair_slug}-replay-poi-4"
+            primary_patch["drawings"] = {
+                "add": [
+                    {
+                        "id": active_poi_id,
+                        "type": "poi",
+                        "mode": "infinite",
+                        "isInfinite": True,
+                        "color": "#a855f7",
+                        "element": "Replay Target POI",
+                        "displayName": "Replay Target POI",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": latest_primary["time"],
+                        "topPrice": poi_high,
+                        "bottomPrice": poi_low,
+                        "text": "Target POI",
+                        "visible": True,
+                    }
+                ]
+            }
+            news_tpl = rng.choice(NEWS_TEMPLATES)
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addNews": [
+                        {
+                            "id": f"news-{pair_slug}-step4",
+                            "title": news_tpl["title"],
+                            "impact": news_tpl["impact"],
+                            "description": news_tpl["description"],
+                        }
+                    ],
+                }
+            ]
+        elif step_idx % 12 == 5:
+            step_obj["title"] = "Break of Structure (BOS)"
+            primary_patch["drawings"] = {
+                "add": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-replay-line-{step_idx}",
+                        "type": "line",
+                        "direction": "up",
+                        "color": "#0ea5e9",
+                        "element": "Replay Structure Line",
+                        "displayName": "Replay Structure Line",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": prev_primary["time"],
+                        "toTime": latest_primary["time"],
+                        "fromPrice": "low",
+                        "toPrice": "high",
+                        "lineWidth": 2,
+                        "visible": True,
+                    }
+                ]
+            }
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addLabels": [
+                        {
+                            "id": f"lbl-{pair_slug}-step{step_idx}",
+                            "text": "BOS",
+                            "position": "above",
+                            "pointPrice": "high",
+                            "color": "#0ea5e9",
+                            "visible": True,
+                        }
+                    ],
+                }
+            ]
+        elif step_idx % 12 == 8 and active_poi_id:
+            step_obj["title"] = "POI Mitigated"
+            primary_patch["drawings"] = {
+                "update": [
+                    {
+                        "id": active_poi_id,
+                        "mode": "finite",
+                        "isInfinite": False,
+                        "toTime": latest_primary["time"],
+                        "text": "POI Mitigated (Finite)",
+                    }
+                ]
+            }
+            active_poi_id = None
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addLabels": [
+                        {
+                            "id": f"lbl-{pair_slug}-step{step_idx}",
+                            "text": "Mitigated",
+                            "position": "below",
+                            "pointPrice": "low",
+                            "color": "#a855f7",
+                            "visible": True,
+                        }
+                    ],
+                }
+            ]
+        elif step_idx % 12 == 10:
+            step_obj["title"] = "Liquidity Sweep & Fresh POI"
+            poi_low = round(latest_primary["low"] - volatility * 0.5, decimals)
+            poi_high = round(latest_primary["low"], decimals)
+            active_poi_id = f"{primary_prefix}-{pair_slug}-replay-poi-{step_idx}"
+            primary_patch["drawings"] = {
+                "add": [
+                    {
+                        "id": active_poi_id,
+                        "type": "poi",
+                        "mode": "infinite",
+                        "isInfinite": True,
+                        "color": "#14b8a6",
+                        "element": "Replay Demand POI",
+                        "displayName": "Replay Demand POI",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": latest_primary["time"],
+                        "topPrice": poi_high,
+                        "bottomPrice": poi_low,
+                        "text": "Fresh Demand POI",
+                        "visible": True,
+                    }
+                ]
+            }
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addLabels": [
+                        {
+                            "id": f"lbl-{pair_slug}-step{step_idx}",
+                            "text": "Sweep",
+                            "position": "below",
+                            "pointPrice": "low",
+                            "color": "#14b8a6",
+                            "visible": True,
+                        }
+                    ],
+                }
+            ]
+        elif step_idx % 10 == 7:
+            news_tpl = rng.choice(NEWS_TEMPLATES)
+            primary_patch["candleUpdates"] = [
+                {
+                    "time": latest_primary["time"],
+                    "addNews": [
+                        {
+                            "id": f"news-{pair_slug}-step{step_idx}",
+                            "title": news_tpl["title"],
+                            "impact": news_tpl["impact"],
+                            "description": news_tpl["description"],
+                        }
+                    ],
+                }
+            ]
+        elif step_idx % 14 == 0:
+            step_obj["title"] = "Order Block Zone"
+            zone_low = round(latest_primary["low"], decimals)
+            zone_high = round(latest_primary["high"] + volatility * 0.5, decimals)
+            primary_patch["drawings"] = {
+                "add": [
+                    {
+                        "id": f"{primary_prefix}-{pair_slug}-replay-zone-{step_idx}",
+                        "type": "zone",
+                        "color": "#f59e0b",
+                        "fillColor": "rgba(245, 158, 11, 0.16)",
+                        "borderColor": "#f59e0b",
+                        "element": "Replay Order Block",
+                        "displayName": "Replay Order Block",
+                        "sourceTimeframe": primary_tf,
+                        "fromTime": latest_primary["time"],
+                        "toTime": latest_primary["time"] + primary_unit * 4,
+                        "topPrice": zone_high,
+                        "bottomPrice": zone_low,
+                        "label": "OB Zone",
+                        "showLabel": True,
+                        "visible": True,
+                    }
+                ]
+            }
+
+        steps.append(step_obj)
+        prev_cutoff = cutoff
+        prev_last_primary = latest_primary
+
+    # Inject 24 step-based position scenarios (8 order types x 3 variants) with guaranteed OHLC geometry
+    all_primary_full = aggregate_candles(
+        all_m1,
+        primary_group,
+        decimals,
+    )
+    primary_by_time = {c["time"]: c for c in all_primary_full}
+
+    def merge_drawing_mutation(step_dict: Dict[str, Any], mut_key: str, item: Dict[str, Any]) -> None:
+        tf_p = step_dict["timeframes"][primary_tf]
+        drawings_p = tf_p.setdefault("drawings", {})
+        drawings_p.setdefault(mut_key, []).append(item)
+
+    def get_primary_last_time_at_step(s_idx_1based: int) -> int:
+        cutoff_len = base_len + s_idx_1based * candles_per_step
+        bucket_start = ((cutoff_len - 1) // primary_group) * primary_group
+        return all_m1[bucket_start]["time"]
+
+    for sc_idx, (order_kind, side, variant) in enumerate(scenario_specs):
+        add_step_num = 10 + sc_idx * 22
+        if add_step_num + 18 > len(steps):
+            continue
+        start_time_p = get_primary_last_time_at_step(add_step_num)
+        start_c = primary_by_time[start_time_p]
+
+        action_step_num = add_step_num + 8
+        while action_step_num < len(steps) and get_primary_last_time_at_step(action_step_num) <= start_time_p:
+            action_step_num += 1
+        end_step_num = min(len(steps), max(add_step_num + 18, action_step_num + 6))
+
+        action_time_p = get_primary_last_time_at_step(action_step_num)
+        end_time_p = get_primary_last_time_at_step(end_step_num)
+
+        window_candles = [
+            c for c in all_primary_full
+            if start_time_p <= c["time"] <= end_time_p
+        ]
+        later_candles = [c for c in window_candles if c["time"] > start_time_p]
+        if not later_candles:
+            continue
+
+        pre_action_candles = [
+            c for c in window_candles
+            if start_time_p <= c["time"] <= action_time_p
+        ]
+
+        pos_id = f"{primary_prefix}-{pair_slug}-pos-{order_kind}-{variant}"
+        color = "#22c55e" if side == "long" else "#ef4444"
+
+        if order_kind in ("buy-market", "sell-market"):
+            entry_p = round(start_c["open"], decimals)
+        elif order_kind in ("buy-instant", "sell-instant"):
+            cand_up = round((start_c["open"] + start_c["high"]) / 2.0, decimals)
+            cand_dn = round((start_c["open"] + start_c["low"]) / 2.0, decimals)
+            if abs(cand_up - start_c["open"]) > min_tick and start_c["low"] <= cand_up <= start_c["high"]:
+                entry_p = cand_up
+            elif abs(cand_dn - start_c["open"]) > min_tick and start_c["low"] <= cand_dn <= start_c["high"]:
+                entry_p = cand_dn
+            else:
+                entry_p = round(
+                    start_c["high"] if abs(start_c["high"] - start_c["open"]) > min_tick else start_c["low"],
+                    decimals,
+                )
+        elif order_kind in ("buy-limit", "sell-stop"):
+            if variant == "cancelled":
+                min_pre = min(c["low"] for c in pre_action_candles)
+                entry_p = round(min_pre - max(volatility * 3.0, min_tick * 15), decimals)
+            else:
+                min_later = min(c["low"] for c in later_candles)
+                if min_later < start_c["low"] - min_tick * 2:
+                    entry_p = round((min_later + min(start_c["low"] - min_tick * 2, max(c["high"] for c in later_candles))) / 2.0, decimals)
+                    if not any(c["low"] <= entry_p <= c["high"] for c in later_candles) or entry_p >= start_c["low"]:
+                        target_c = min(later_candles, key=lambda c: c["low"])
+                        entry_p = round(min(start_c["low"] - min_tick * 2, (target_c["low"] + min(target_c["high"], start_c["low"] - min_tick)) / 2.0), decimals)
+                else:
+                    entry_p = round(start_c["low"] - max(volatility * 2.0, min_tick * 10), decimals)
+        else:
+            if variant == "cancelled":
+                max_pre = max(c["high"] for c in pre_action_candles)
+                entry_p = round(max_pre + max(volatility * 3.0, min_tick * 15), decimals)
+            else:
+                max_later = max(c["high"] for c in later_candles)
+                if max_later > start_c["high"] + min_tick * 2:
+                    target_c = max(later_candles, key=lambda c: c["high"])
+                    entry_p = round(max(start_c["high"] + min_tick * 2, (target_c["high"] + max(target_c["low"], start_c["high"] + min_tick)) / 2.0), decimals)
+                else:
+                    entry_p = round(start_c["high"] + max(volatility * 2.0, min_tick * 10), decimals)
+
+        sl_dist = max(volatility * 3.0, min_tick * 15)
+        tp_dist = max(volatility * 6.0, min_tick * 30)
+        sl_p = round(entry_p - sl_dist if side == "long" else entry_p + sl_dist, decimals)
+        tp_p = round(entry_p + tp_dist if side == "long" else entry_p - tp_dist, decimals)
+
+        add_drawing: Dict[str, Any] = {
+            "id": pos_id,
+            "type": "position",
+            "side": side,
+            "color": color,
+            "element": f"{primary_tf} {order_kind.upper()} ({variant})",
+            "displayName": f"{primary_tf} {order_kind.upper()} ({variant})",
+            "description": f"Step replay {order_kind} order - {variant}",
+            "timeframe": primary_tf,
+            "sourceTimeframe": primary_tf,
+            "fromTime": start_time_p,
+            "toTime": end_time_p,
+            "entryPrice": entry_p,
+            "stopLoss": sl_p,
+            "takeProfit": tp_p,
+            "visible": True,
+        }
+        merge_drawing_mutation(steps[add_step_num - 1], "add", add_drawing)
+
+        if variant == "cancelled":
+            merge_drawing_mutation(
+                steps[action_step_num - 1],
+                "update",
+                {
+                    "id": pos_id,
+                    "status": "cancelled",
+                    "cancelledTime": action_time_p,
+                    "editedAt": action_time_p,
+                },
+            )
+        elif variant == "edited":
+            new_sl = round(
+                entry_p - sl_dist * 0.55 if side == "long" else entry_p + sl_dist * 0.55,
+                decimals,
+            )
+            new_tp = round(
+                entry_p + tp_dist * 1.35 if side == "long" else entry_p - tp_dist * 1.35,
+                decimals,
+            )
+            merge_drawing_mutation(
+                steps[action_step_num - 1],
+                "update",
+                {
+                    "id": pos_id,
+                    "stopLoss": new_sl,
+                    "takeProfit": new_tp,
+                    "editedAt": action_time_p,
+                },
+            )
+
+    return steps
+
+
 def create_forex_dataset(
     pair_name: str,
     base_price: float,
     volatility: float,
     title: Optional[str] = None,
     group: Optional[str] = None,
-    extra_info: Optional[Dict[str, Any]] = None
+    extra_info: Optional[Dict[str, Any]] = None,
+    case_num: int = 1,
+    seed: Optional[int] = None,
+    start_time: Optional[int] = None,
+    include_steps: Optional[bool] = None,
+    selected_timeframes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Builds an aligned 3-timeframe (M5, M2, M1) dataset with clean SMC structure and 5 blocks per TF."""
-    seed = zlib.crc32(pair_name.encode("utf-8")) % 100000
-    random.seed(seed)
-    base_start_time = 1791158400
+    """Builds an aligned 1-timeframe or 3-timeframe (M5, M2, M1) dataset with clean SMC structure and 5 blocks per TF."""
+    actual_seed = seed if seed is not None else ((hash(pair_name) + case_num * 99991) % 10000000)
+    if selected_timeframes:
+        active_tfs = list(selected_timeframes)
+    else:
+        tf_rng = random.Random(actual_seed + 131)
+        if tf_rng.choice([True, False]):
+            active_tfs = [tf_rng.choice(["M5", "M2", "M1"])]
+        else:
+            active_tfs = ["M5", "M2", "M1"]
+    random.seed(actual_seed)
+    base_start_time = start_time if start_time is not None else (1791158400 + (case_num - 1) * 86400)
     decimals = 5 if base_price < 20 else 2
 
     # 1. Base 1200 M1 candles (20 hours of continuous price action)
@@ -479,10 +1151,10 @@ def create_forex_dataset(
     m2_candles = aggregate_candles(m1_candles, 2, decimals)  # 600 M2 candles
     m5_candles = aggregate_candles(m1_candles, 5, decimals)  # 240 M5 candles
 
-    rng = random.Random(seed + 42)
+    rng = random.Random(actual_seed + 42)
     inject_random_news_and_labels(m1_candles, m2_candles, m5_candles, rng)
 
-    pair_slug = pair_name.lower().replace('/', '_')
+    pair_slug = f"{pair_name.lower().replace('/', '_')}-c{case_num}"
 
     # ==========================================
     # SWING POINTS IDENTIFICATION
@@ -760,60 +1432,6 @@ def create_forex_dataset(
                             "color": "#ef4444"
                         }
                     ]
-                },
-                # Long Position (Immediate entry at HL2, targets HH3)
-                {
-                    "id": f"m5-{pair_slug}-pos-long-tp",
-                    "type": "position",
-                    "side": "long",
-                    "color": "#22c55e",
-                    "element": "M5 Market Structure Long Position (HL2 -> HH3)",
-                    "displayName": "M5 Long Position (HL2 -> HH3)",
-                    "description": "M5 Long Position from HL2 targeting HH3",
-                    "timeframe": "M5",
-                    "sourceTimeframe": "M5",
-                    "fromTime": m5_hl2["time"],
-                    "toTime": m5_hh3["time"],
-                    "entryPrice": round(m5_hl2["open"], decimals),
-                    "stopLoss": round(m5_hl2["low"] - volatility * 1.5, decimals),
-                    "takeProfit": round(m5_hh3["high"], decimals),
-                    "visible": True
-                },
-                # Short Position (Pending / Missed at elevated price above LH5)
-                {
-                    "id": f"m5-{pair_slug}-pos-short-missed",
-                    "type": "position",
-                    "side": "short",
-                    "color": "#ef4444",
-                    "element": "M5 Market Structure Short Position (Missed Limit)",
-                    "displayName": "M5 Short Position (Missed Limit)",
-                    "description": "M5 Short Limit above LH5 that expires unfilled",
-                    "timeframe": "M5",
-                    "sourceTimeframe": "M5",
-                    "fromTime": m5_lh5["time"],
-                    "toTime": m5_ll6["time"],
-                    "entryPrice": round(m5_hh3["high"] * 1.003, decimals),
-                    "stopLoss": round(m5_hh3["high"] * 1.005, decimals),
-                    "takeProfit": round(m5_ll6["low"], decimals),
-                    "visible": True
-                },
-                # Hidden Position (Tests visible=False override)
-                {
-                    "id": f"m5-{pair_slug}-pos-hidden",
-                    "type": "short",
-                    "side": "short",
-                    "color": "#ef4444",
-                    "element": "M5 Market Structure Short Position (Hidden Override)",
-                    "displayName": "M5 Short Position (Hidden)",
-                    "description": "M5 Short Position with visible=False default override",
-                    "timeframe": "M5",
-                    "sourceTimeframe": "M5",
-                    "fromTime": m5_lh5["time"],
-                    "toTime": m5_ll6["time"],
-                    "entryPrice": round(m5_lh5["open"], decimals),
-                    "stopLoss": round(m5_lh5["high"] + volatility * 1.5, decimals),
-                    "takeProfit": round(m5_ll6["low"], decimals),
-                    "visible": False
                 }
             ]
         },
@@ -1295,15 +1913,29 @@ def create_forex_dataset(
         }
     }
 
-    timeframe_units = {
+    all_timeframe_units = {
         "M5": 300,
         "M2": 120,
         "M1": 60
     }
+    filtered_timeframes = {tf: timeframes_dict[tf] for tf in active_tfs if tf in timeframes_dict}
+    filtered_units = {tf: all_timeframe_units[tf] for tf in active_tfs if tf in all_timeframe_units}
+
+    is_single_tf = len(active_tfs) == 1
+    structure_text = (
+        f"{active_tfs[0]} Market Structure"
+        if is_single_tf
+        else "M5 Macro / M2 Internal / M1 Micro"
+    )
+    description_text = (
+        f"{active_tfs[0]} Market Structure with POI, Key Level, and Imbalance blocks."
+        if is_single_tf
+        else "M5/M2/M1 Hierarchical Market Structure with POI, Key Level, and Imbalance blocks."
+    )
 
     info_dict: Dict[str, Any] = {
         "Strategy": "Smart Money Concepts (SMC)",
-        "Structure": "M5 Macro / M2 Internal / M1 Micro",
+        "Structure": structure_text,
         "Risk / Reward": "1:3.5",
     }
     if extra_info:
@@ -1312,17 +1944,268 @@ def create_forex_dataset(
     res = {
         "symbol": pair_name,
         "title": title or f"{pair_name} Multi-Timeframe Market Structure & POI / Key Levels",
-        "description": "M5/M2/M1 Hierarchical Market Structure with POI, Key Level, and Imbalance blocks.",
+        "description": description_text,
         "info": info_dict,
-        "timeframeUnits": timeframe_units,
-        "timeframes": timeframes_dict
+        "timeframeUnits": filtered_units,
+        "timeframes": filtered_timeframes
     }
     if group:
         res["group"] = group
+
+    should_include_steps = (
+        include_steps
+        if include_steps is not None
+        else random.Random(actual_seed + 99).choice([True, False])
+    )
+    if should_include_steps:
+        res["steps"] = build_replay_steps(
+            base_m1_candles=m1_candles,
+            pair_slug=pair_slug,
+            volatility=volatility,
+            decimals=decimals,
+            seed=actual_seed,
+            selected_timeframes=active_tfs,
+        )
+
+    primary_tf = active_tfs[0]
+    base_primary_candles = filtered_timeframes[primary_tf]["candles"]
+    all_primary_by_time = {c["time"]: c for c in base_primary_candles}
+    for step in res.get("steps", []):
+        tf_patch = step.get("timeframes", {}).get(primary_tf, {})
+        for c in tf_patch.get("candles", []):
+            all_primary_by_time[c["time"]] = c
+    all_primary_candles = sorted(all_primary_by_time.values(), key=lambda c: c["time"])
+
+    pos_drawings = build_position_scenario_drawings(
+        primary_tf=primary_tf,
+        base_candles=base_primary_candles,
+        all_candles=all_primary_candles,
+        pair_slug=pair_slug,
+        volatility=volatility,
+        decimals=decimals,
+    )
+    filtered_timeframes[primary_tf].setdefault("drawings", []).extend(pos_drawings)
+
     return res
 
 
-def save_test_dataset(data: Dict[str, Any], output_dir: str):
+def build_position_scenario_drawings(
+    primary_tf: str,
+    base_candles: List[Dict[str, Any]],
+    all_candles: List[Dict[str, Any]],
+    pair_slug: str,
+    volatility: float,
+    decimals: int,
+) -> List[Dict[str, Any]]:
+    """Builds all 5 required Long/Short position scenarios in the same case item."""
+    if len(base_candles) < 30:
+        return []
+
+    tf_prefix = primary_tf.lower()
+    min_tick = 10 ** (-decimals)
+    positions: List[Dict[str, Any]] = []
+
+    # 1. Lệnh mở ngay tại đúng vị trí mở giá (BUY MARKET)
+    s1_start_idx = min(20, len(base_candles) - 10)
+    s1_end_idx = min(s1_start_idx + 25, len(base_candles) - 2)
+    s1_c = base_candles[s1_start_idx]
+    s1_entry = round(s1_c["open"], decimals)
+    positions.append({
+        "id": f"{tf_prefix}-{pair_slug}-pos-immediate-open",
+        "type": "position",
+        "side": "long",
+        "color": "#22c55e",
+        "element": f"{primary_tf} Pos 1: Immediate Open (Market)",
+        "displayName": f"{primary_tf} Pos 1: Immediate Open",
+        "description": "Order placed at candle open price (Market, fills immediately)",
+        "timeframe": primary_tf,
+        "sourceTimeframe": primary_tf,
+        "fromTime": s1_c["time"],
+        "toTime": base_candles[s1_end_idx]["time"],
+        "entryPrice": s1_entry,
+        "stopLoss": round(s1_entry - volatility * 3.0, decimals),
+        "takeProfit": round(s1_entry + volatility * 6.0, decimals),
+        "visible": True,
+    })
+
+    # 2. Lệnh chờ nhưng không mở được (Missed in base candles)
+    s2_start_idx = min(15, len(base_candles) - 20)
+    s2_end_idx = min(s2_start_idx + 18, len(base_candles) - 2)
+    s2_win = base_candles[s2_start_idx : s2_end_idx + 1]
+    s2_min_low = min(c["low"] for c in s2_win)
+    s2_entry = round(s2_min_low - max(volatility * 6.0, min_tick * 20), decimals)
+    positions.append({
+        "id": f"{tf_prefix}-{pair_slug}-pos-pending-missed-base",
+        "type": "position",
+        "side": "long",
+        "color": "#22c55e",
+        "element": f"{primary_tf} Pos 2: Pending Missed (Base)",
+        "displayName": f"{primary_tf} Pos 2: Pending Missed (Base)",
+        "description": "Pending Buy Limit in base candles that expires unfilled",
+        "timeframe": primary_tf,
+        "sourceTimeframe": primary_tf,
+        "fromTime": s2_win[0]["time"],
+        "toTime": s2_win[-1]["time"],
+        "entryPrice": s2_entry,
+        "stopLoss": round(s2_entry - volatility * 3.0, decimals),
+        "takeProfit": round(s2_entry + volatility * 6.0, decimals),
+        "visible": True,
+    })
+
+    # 3. Lệnh chờ nhưng mở được (Pending filled on subsequent base candle)
+    s3_first_idx = 5
+    s3_end_idx = min(20, len(base_candles) - 2)
+    s3_entry: Optional[float] = None
+    s3_side = "short"
+    for i in range(5, len(base_candles) - 15):
+        fc = base_candles[i]
+        for j in range(i + 1, min(i + 12, len(base_candles) - 2)):
+            sc = base_candles[j]
+            if sc["high"] > fc["high"] + min_tick * 4:
+                low_bound = max(fc["high"] + min_tick * 2, sc["low"])
+                if low_bound <= sc["high"]:
+                    s3_first_idx = i
+                    s3_end_idx = min(j + 8, len(base_candles) - 2)
+                    s3_entry = round((low_bound + sc["high"]) / 2.0, decimals)
+                    s3_side = "short"
+                    break
+            elif sc["low"] < fc["low"] - min_tick * 4:
+                high_bound = min(fc["low"] - min_tick * 2, sc["high"])
+                if sc["low"] <= high_bound:
+                    s3_first_idx = i
+                    s3_end_idx = min(j + 8, len(base_candles) - 2)
+                    s3_entry = round((sc["low"] + high_bound) / 2.0, decimals)
+                    s3_side = "long"
+                    break
+        if s3_entry is not None:
+            break
+
+    if s3_entry is None:
+        fc = base_candles[s3_first_idx]
+        s3_entry = round(fc["high"] + max(volatility, min_tick * 5), decimals)
+
+    positions.append({
+        "id": f"{tf_prefix}-{pair_slug}-pos-pending-filled-base",
+        "type": "position",
+        "side": s3_side,
+        "color": "#22c55e" if s3_side == "long" else "#ef4444",
+        "element": f"{primary_tf} Pos 3: Pending Filled (Base)",
+        "displayName": f"{primary_tf} Pos 3: Pending Filled (Base)",
+        "description": "Pending order not touched on placement candle, filled on later base candle",
+        "timeframe": primary_tf,
+        "sourceTimeframe": primary_tf,
+        "fromTime": base_candles[s3_first_idx]["time"],
+        "toTime": base_candles[s3_end_idx]["time"],
+        "entryPrice": s3_entry,
+        "stopLoss": round(
+            s3_entry - volatility * 3.0 if s3_side == "long" else s3_entry + volatility * 3.0,
+            decimals,
+        ),
+        "takeProfit": round(
+            s3_entry + volatility * 6.0 if s3_side == "long" else s3_entry - volatility * 6.0,
+            decimals,
+        ),
+        "visible": True,
+    })
+
+    # 4 & 5. Kịch bản ở các replay step sau (khi có future candles)
+    if len(all_candles) > len(base_candles):
+        tail_start_idx = len(base_candles) - 2
+        base_tail = base_candles[tail_start_idx:]
+        tail_min = min(c["low"] for c in base_tail)
+        tail_max = max(c["high"] for c in base_tail)
+        future_candles = all_candles[len(base_candles):]
+
+        s4_entry: Optional[float] = None
+        s4_side = "short"
+        for fc in future_candles:
+            if fc["high"] > tail_max + min_tick * 4:
+                low_bound = max(tail_max + min_tick * 2, fc["low"])
+                if low_bound <= fc["high"]:
+                    s4_entry = round((low_bound + fc["high"]) / 2.0, decimals)
+                    s4_side = "short"
+                    break
+            elif fc["low"] < tail_min - min_tick * 4:
+                high_bound = min(tail_min - min_tick * 2, fc["high"])
+                if fc["low"] <= high_bound:
+                    s4_entry = round((fc["low"] + high_bound) / 2.0, decimals)
+                    s4_side = "long"
+                    break
+
+        if s4_entry is None:
+            mid_fc = future_candles[len(future_candles) // 2]
+            s4_entry = round(mid_fc["close"], decimals)
+
+        positions.append({
+            "id": f"{tf_prefix}-{pair_slug}-pos-pending-filled-future-step",
+            "type": "position",
+            "side": s4_side,
+            "color": "#22c55e" if s4_side == "long" else "#ef4444",
+            "element": f"{primary_tf} Pos 4: Pending Filled (Future Steps)",
+            "displayName": f"{primary_tf} Pos 4: Pending Filled (Future Steps)",
+            "description": "Pending at Step 0, filled in later replay steps",
+            "timeframe": primary_tf,
+            "sourceTimeframe": primary_tf,
+            "fromTime": base_candles[tail_start_idx]["time"],
+            "toTime": all_candles[-1]["time"],
+            "entryPrice": s4_entry,
+            "stopLoss": round(
+                s4_entry - volatility * 3.0 if s4_side == "long" else s4_entry + volatility * 3.0,
+                decimals,
+            ),
+            "takeProfit": round(
+                s4_entry + volatility * 6.0 if s4_side == "long" else s4_entry - volatility * 6.0,
+                decimals,
+            ),
+            "visible": True,
+        })
+
+        # 5. Lệnh chờ nhưng không mở được ở những step sau
+        s5_end_idx = max(len(base_candles), len(all_candles) - 2)
+        s5_win = all_candles[tail_start_idx : s5_end_idx + 1]
+        s5_max_high = max(c["high"] for c in s5_win)
+        s5_entry = round(s5_max_high + max(volatility * 8.0, min_tick * 30), decimals)
+        positions.append({
+            "id": f"{tf_prefix}-{pair_slug}-pos-pending-missed-future-step",
+            "type": "position",
+            "side": "short",
+            "color": "#ef4444",
+            "element": f"{primary_tf} Pos 5: Pending Missed (Future Steps)",
+            "displayName": f"{primary_tf} Pos 5: Pending Missed (Future Steps)",
+            "description": "Pending at Step 0 and early steps, expires unfilled after toTime in future steps",
+            "timeframe": primary_tf,
+            "sourceTimeframe": primary_tf,
+            "fromTime": base_candles[tail_start_idx]["time"],
+            "toTime": all_candles[s5_end_idx]["time"],
+            "entryPrice": s5_entry,
+            "stopLoss": round(s5_entry + volatility * 3.0, decimals),
+            "takeProfit": round(s5_entry - volatility * 6.0, decimals),
+            "visible": True,
+        })
+
+    # 6. Mẫu ghi đè cờ visible=False
+    positions.append({
+        "id": f"{tf_prefix}-{pair_slug}-pos-hidden-override",
+        "type": "short",
+        "side": "short",
+        "color": "#ef4444",
+        "element": f"{primary_tf} Pos (Hidden Override)",
+        "displayName": f"{primary_tf} Pos (Hidden Override)",
+        "description": "Position with visible=False default override",
+        "timeframe": primary_tf,
+        "sourceTimeframe": primary_tf,
+        "fromTime": s1_c["time"],
+        "toTime": base_candles[s1_end_idx]["time"],
+        "entryPrice": s1_entry,
+        "stopLoss": round(s1_entry + volatility * 3.0, decimals),
+        "takeProfit": round(s1_entry - volatility * 6.0, decimals),
+        "visible": False,
+    })
+
+    return positions
+
+
+def save_test_dataset(data: Dict[str, Any], output_dir: str) -> str:
     """Saves ONLY compressed .json.gz files (no raw .json files generated)."""
     os.makedirs(output_dir, exist_ok=True)
     symbol_slug = data["symbol"].replace("/", "_")
@@ -1333,7 +2216,6 @@ def save_test_dataset(data: Dict[str, Any], output_dir: str):
     json_path = os.path.join(output_dir, json_filename)
     gz_path = os.path.join(output_dir, gz_filename)
 
-    # Clean up old raw uncompressed .json if present
     if os.path.exists(json_path):
         try:
             os.remove(json_path)
@@ -1346,10 +2228,11 @@ def save_test_dataset(data: Dict[str, Any], output_dir: str):
 
     gz_size = os.path.getsize(gz_path) / 1024.0
     orig_size = len(json_bytes) / 1024.0
-    ratio = (1.0 - (gz_size / orig_size)) * 100.0
+    ratio = (1.0 - (gz_size / orig_size)) * 100.0 if orig_size > 0 else 0.0
 
     print(f"Generated: {data['symbol']}")
     print(f"   -> GZIP ONLY: {gz_filename} ({gz_size:.1f} KB, -{ratio:.1f}% compression)")
+    return gz_path
 
 
 def main():
@@ -1362,6 +2245,15 @@ def main():
         if arg.startswith("--output-dir="):
             root_dir = os.path.abspath(arg.split("=", 1)[1])
             break
+
+    if os.path.isdir(root_dir):
+        for f in os.listdir(root_dir):
+            if f.endswith(".json") and not f.endswith(".json.gz"):
+                try:
+                    os.remove(os.path.join(root_dir, f))
+                except OSError:
+                    pass
+
     cases_config = [
         {
             "pair": "EUR/USD",
@@ -1371,7 +2263,9 @@ def main():
             "group": "Forex Majors",
             "extra_info": {
                 "Setup": "Asian Liquidity Sweep",
-            }
+            },
+            "case_num": 1,
+            "seed": 101,
         },
         {
             "pair": "GBP/USD",
@@ -1381,17 +2275,21 @@ def main():
             "group": "Forex Majors",
             "extra_info": {
                 "Setup": "Marubozu Key Level Breakout",
-            }
+            },
+            "case_num": 2,
+            "seed": 102,
         },
         {
             "pair": "USD/JPY",
             "price": 154.20,
             "vol": 0.05,
             "title": "Order Block Mitigation & Trend Continuation",
-            "group": None, # Case with no group
+            "group": None,
             "extra_info": {
                 "Setup": "Order Block Mitigation",
-            }
+            },
+            "case_num": 3,
+            "seed": 103,
         },
         {
             "pair": "XAU/USD",
@@ -1401,7 +2299,9 @@ def main():
             "group": "Commodities & Metals",
             "extra_info": {
                 "Setup": "FVG Imbalance Fill",
-            }
+            },
+            "case_num": 4,
+            "seed": 104,
         },
     ]
 
@@ -1414,17 +2314,21 @@ def main():
 
     for item in cases_config:
         dataset = create_forex_dataset(
-            item["pair"],
-            item["price"],
-            item["vol"],
+            pair_name=item["pair"],
+            base_price=item["price"],
+            volatility=item["vol"],
             title=item["title"],
             group=item["group"],
-            extra_info=item.get("extra_info")
+            extra_info=item.get("extra_info"),
+            case_num=item["case_num"],
+            seed=item["seed"],
+            include_steps=True,
+            selected_timeframes=["M5", "M2", "M1"],
         )
         save_test_dataset(dataset, root_dir)
 
     print("\n" + "=" * 70)
-    print("All test dataset files successfully updated in test_data/!")
+    print("All test dataset files successfully updated in tests/fixtures/!")
     print("=" * 70)
 
 

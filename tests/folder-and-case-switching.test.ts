@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
 describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
   describe('Test 1: Verification that only .json.gz files exist in test_data', () => {
     it('should confirm that test_data contains only compressed .json.gz and no raw .json files', () => {
-      const testDataDir = path.join(root, 'test_data');
+      const testDataDir = path.join(root, 'tests', 'fixtures');
       const files = fs.readdirSync(testDataDir);
 
       const jsonFiles = files.filter(
@@ -52,10 +52,10 @@ describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
   describe('Test 3: Multiple File / Folder Parser', () => {
     it('should parse multiple mock chart files and sort cases alphabetically', async () => {
       const mockGzBuffer = fs.readFileSync(
-        path.join(root, 'test_data', 'EUR_USD_test_data.json.gz'),
+        path.join(root, 'tests', 'fixtures', 'EUR_USD_test_data.json.gz'),
       );
       const mockGbpBuffer = fs.readFileSync(
-        path.join(root, 'test_data', 'GBP_USD_test_data.json.gz'),
+        path.join(root, 'tests', 'fixtures', 'GBP_USD_test_data.json.gz'),
       );
 
       const file1 = new File([mockGzBuffer], 'EUR_USD_test_data.json.gz', {

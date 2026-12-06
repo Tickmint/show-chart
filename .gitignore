@@ -113,6 +113,5 @@ build/config\.gypi
 **/playwright/.auth/
 /.codegraph/*
 *.txt
-**/test_data/*.json
-**/test_data/*.json
-**/test_data/*.json.gz
+**/tests/fixtures/*.json
+**/tests/fixtures/*.json.gz
