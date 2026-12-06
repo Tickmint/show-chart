@@ -413,6 +413,529 @@ describe('Long/Short Position Drawing (SL/TP, Order Type Inference, OHLC Lifecyc
         'tp',
       );
     });
+
+    it('normalizes cancelled status, canceled alias, cancelledTime, modifications, and step update mutations', () => {
+      const normalized = normalizeDrawings(
+        [
+          {
+            id: 'pos-cancelled',
+            type: 'position',
+            side: 'long',
+            fromTime: 1000,
+            entryPrice: 1.082,
+            stopLoss: 1.08,
+            takeProfit: 1.086,
+            status: 'canceled',
+            canceledTime: 1600,
+            modifications: [
+              {
+                time: 1300,
+                stopLoss: 1.081,
+                takeProfit: 1.087,
+                note: 'Move SL',
+              },
+              {
+                time: 1600,
+                status: 'canceled',
+                canceledTime: 1600,
+              },
+            ],
+          },
+        ],
+        'M5',
+      );
+
+      expect(normalized).toHaveLength(1);
+      const pos = normalized[0] as PositionDrawing;
+      expect(pos.status).toBe('cancelled');
+      expect(pos.cancelledTime).toBe(1600);
+      expect(pos.modifications).toHaveLength(2);
+      expect(pos.modifications?.[1]?.status).toBe('cancelled');
+      expect(pos.modifications?.[1]?.cancelledTime).toBe(1600);
+
+      const chartWithSteps = standardizeChartData({
+        symbol: 'EUR/USD',
+        timeframes: {
+          M5: {
+            candles: [
+              {
+                time: 1000,
+                open: 1.082,
+                high: 1.083,
+                low: 1.0815,
+                close: 1.0825,
+              },
+            ],
+            drawings: [],
+          },
+        },
+        steps: [
+          {
+            id: 'step-1',
+            time: 1300,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1300,
+                    open: 1.0825,
+                    high: 1.0835,
+                    low: 1.082,
+                    close: 1.083,
+                  },
+                ],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pos-cancelled',
+                      status: 'canceled',
+                      canceledTime: 1300,
+                      editedAt: 1300,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      });
+
+      const upd = chartWithSteps.steps?.[0]?.timeframes?.M5?.drawings
+        ?.update?.[0] as Record<string, unknown>;
+      expect(upd.status).toBe('cancelled');
+      expect(upd.cancelledTime).toBe(1300);
+      expect(upd.editedAt).toBe(1300);
+    });
+
+    it('cancels a pending order via replay step and does not fill on later candles touching old entry', () => {
+      const data: ForexChartData = {
+        symbol: 'EUR/USD',
+        timeframeUnits: { M5: 300 },
+        timeframes: {
+          M5: {
+            candles: [
+              {
+                time: 1000,
+                open: 1.082,
+                high: 1.0828,
+                low: 1.0815,
+                close: 1.0825,
+              },
+              {
+                time: 1300,
+                open: 1.0825,
+                high: 1.0835,
+                low: 1.082,
+                close: 1.083,
+              },
+            ],
+            drawings: [
+              {
+                id: 'pending-cancel',
+                type: 'position',
+                side: 'long',
+                color: '#22c55e',
+                fromTime: 1300,
+                toTime: 2200,
+                entryPrice: 1.08,
+                stopLoss: 1.0785,
+                takeProfit: 1.084,
+              },
+            ],
+          },
+        },
+        steps: [
+          {
+            id: 'step-1',
+            time: 1600,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1600,
+                    open: 1.083,
+                    high: 1.0838,
+                    low: 1.0822,
+                    close: 1.0834,
+                  },
+                ],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pending-cancel',
+                      status: 'cancelled',
+                      cancelledTime: 1600,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          {
+            id: 'step-2',
+            time: 1900,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1900,
+                    open: 1.0834,
+                    high: 1.0836,
+                    low: 1.0795,
+                    close: 1.081,
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      };
+
+      const step0 = resolveChartDataAtStep(data, 0);
+      const eval0 = evaluatePositionState(
+        step0.timeframes.M5!.drawings![0] as PositionDrawing,
+        step0.timeframes.M5!.candles,
+      );
+      expect(eval0?.status).toBe('pending');
+
+      const step1 = resolveChartDataAtStep(data, 1);
+      const eval1 = evaluatePositionState(
+        step1.timeframes.M5!.drawings![0] as PositionDrawing,
+        step1.timeframes.M5!.candles,
+      );
+      expect(eval1?.status).toBe('cancelled');
+      expect(eval1?.cancelledTime).toBe(1600);
+      expect(eval1?.filledTime).toBeUndefined();
+
+      const step2 = resolveChartDataAtStep(data, 2);
+      const eval2 = evaluatePositionState(
+        step2.timeframes.M5!.drawings![0] as PositionDrawing,
+        step2.timeframes.M5!.candles,
+      );
+      expect(eval2?.status).toBe('cancelled');
+      expect(eval2?.cancelledTime).toBe(1600);
+      expect(eval2?.filledTime).toBeUndefined();
+    });
+
+    it('cancels (early closes) an open market order via replay step and locks exitPrice before later SL/TP hits', () => {
+      const data: ForexChartData = {
+        symbol: 'EUR/USD',
+        timeframeUnits: { M5: 300 },
+        timeframes: {
+          M5: {
+            candles: [
+              {
+                time: 1000,
+                open: 1.082,
+                high: 1.0828,
+                low: 1.0815,
+                close: 1.0825,
+              },
+            ],
+            drawings: [
+              {
+                id: 'open-cancel',
+                type: 'position',
+                side: 'long',
+                color: '#22c55e',
+                fromTime: 1000,
+                toTime: 2200,
+                entryPrice: 1.082,
+                stopLoss: 1.08,
+                takeProfit: 1.086,
+              },
+            ],
+          },
+        },
+        steps: [
+          {
+            id: 'step-1',
+            time: 1600,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1600,
+                    open: 1.0825,
+                    high: 1.0836,
+                    low: 1.082,
+                    close: 1.0832,
+                  },
+                ],
+                drawings: {
+                  update: [
+                    {
+                      id: 'open-cancel',
+                      status: 'cancelled',
+                      cancelledTime: 1600,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          {
+            id: 'step-2',
+            time: 1900,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1900,
+                    open: 1.0832,
+                    high: 1.087,
+                    low: 1.079,
+                    close: 1.0865,
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      };
+
+      const step1 = resolveChartDataAtStep(data, 1);
+      const eval1 = evaluatePositionState(
+        step1.timeframes.M5!.drawings![0] as PositionDrawing,
+        step1.timeframes.M5!.candles,
+      );
+      expect(eval1?.status).toBe('cancelled');
+      expect(eval1?.cancelledTime).toBe(1600);
+      expect(eval1?.exitPrice).toBe(1.0832);
+
+      const step2 = resolveChartDataAtStep(data, 2);
+      const eval2 = evaluatePositionState(
+        step2.timeframes.M5!.drawings![0] as PositionDrawing,
+        step2.timeframes.M5!.candles,
+      );
+      expect(eval2?.status).toBe('cancelled');
+      expect(eval2?.cancelledTime).toBe(1600);
+      expect(eval2?.exitPrice).toBe(1.0832);
+    });
+
+    it('edits a pending order across replay steps without falsely triggering historical candles', () => {
+      const data: ForexChartData = {
+        symbol: 'EUR/USD',
+        timeframeUnits: { M5: 300 },
+        timeframes: {
+          M5: {
+            candles: [
+              {
+                time: 1000,
+                open: 1.0825,
+                high: 1.083,
+                low: 1.082,
+                close: 1.0826,
+              },
+            ],
+            drawings: [
+              {
+                id: 'pending-edit',
+                type: 'position',
+                side: 'long',
+                color: '#22c55e',
+                fromTime: 1000,
+                toTime: 2200,
+                entryPrice: 1.08,
+                stopLoss: 1.0785,
+                takeProfit: 1.085,
+              },
+            ],
+          },
+        },
+        steps: [
+          {
+            id: 'step-1',
+            time: 1300,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1300,
+                    open: 1.0826,
+                    high: 1.0832,
+                    low: 1.081,
+                    close: 1.0822,
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 'step-2',
+            time: 1600,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1600,
+                    open: 1.0822,
+                    high: 1.0828,
+                    low: 1.0812,
+                    close: 1.0825,
+                  },
+                ],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pending-edit',
+                      entryPrice: 1.0815,
+                      stopLoss: 1.0798,
+                      takeProfit: 1.0855,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      };
+
+      const step2 = resolveChartDataAtStep(data, 2);
+      const eval2 = evaluatePositionState(
+        step2.timeframes.M5!.drawings![0] as PositionDrawing,
+        step2.timeframes.M5!.candles,
+      );
+      expect(eval2?.isEdited).toBe(true);
+      expect(eval2?.filledTime).toBe(1600);
+      expect(eval2?.segments).toHaveLength(2);
+      expect(eval2?.status).toBe('open');
+    });
+
+    it('edits an open order SL/TP across replay steps and evaluates future candles against updated levels', () => {
+      const data: ForexChartData = {
+        symbol: 'EUR/USD',
+        timeframeUnits: { M5: 300 },
+        timeframes: {
+          M5: {
+            candles: [
+              {
+                time: 1000,
+                open: 1.082,
+                high: 1.0828,
+                low: 1.0816,
+                close: 1.0824,
+              },
+            ],
+            drawings: [
+              {
+                id: 'open-edit',
+                type: 'position',
+                side: 'long',
+                color: '#22c55e',
+                fromTime: 1000,
+                toTime: 2500,
+                entryPrice: 1.082,
+                stopLoss: 1.08,
+                takeProfit: 1.088,
+              },
+            ],
+          },
+        },
+        steps: [
+          {
+            id: 'step-1',
+            time: 1300,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1300,
+                    open: 1.0824,
+                    high: 1.083,
+                    low: 1.081,
+                    close: 1.0828,
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 'step-2',
+            time: 1600,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1600,
+                    open: 1.0828,
+                    high: 1.0854,
+                    low: 1.0826,
+                    close: 1.085,
+                  },
+                ],
+                drawings: {
+                  update: [
+                    {
+                      id: 'open-edit',
+                      stopLoss: 1.082,
+                      takeProfit: 1.09,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          {
+            id: 'step-3',
+            time: 1900,
+            timeframes: {
+              M5: {
+                candles: [
+                  {
+                    time: 1900,
+                    open: 1.085,
+                    high: 1.0852,
+                    low: 1.0818,
+                    close: 1.0821,
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      };
+
+      const step2 = resolveChartDataAtStep(data, 2);
+      const eval2 = evaluatePositionState(
+        step2.timeframes.M5!.drawings![0] as PositionDrawing,
+        step2.timeframes.M5!.candles,
+      );
+      expect(eval2?.status).toBe('open');
+      expect(eval2?.isEdited).toBe(true);
+      expect(eval2?.activeStopLoss).toBe(1.082);
+      expect(eval2?.activeTakeProfit).toBe(1.09);
+
+      const step3 = resolveChartDataAtStep(data, 3);
+      const eval3 = evaluatePositionState(
+        step3.timeframes.M5!.drawings![0] as PositionDrawing,
+        step3.timeframes.M5!.candles,
+      );
+      expect(eval3?.status).toBe('sl');
+      expect(eval3?.closedTime).toBe(1900);
+      expect(eval3?.exitPrice).toBe(1.082);
+    });
+
+    it('fills immediately on placement candle when entryPrice is inside startCandle range (open ngay khi gia vao)', () => {
+      const candles: Candle[] = [
+        { time: 1000, open: 1.082, high: 1.0835, low: 1.081, close: 1.083 },
+      ];
+      const pos: PositionDrawing = {
+        id: 'instant-on-entry',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        entryPrice: 1.0815,
+        stopLoss: 1.08,
+        takeProfit: 1.085,
+      };
+
+      const res = evaluatePositionState(pos, candles);
+      expect(res?.orderTypeLabel).toBe('BUY LIMIT');
+      expect(res?.filledTime).toBe(1000);
+      expect(res?.status).toBe('open');
+    });
   });
 
   describe('Canvas Rendering', () => {
@@ -613,6 +1136,140 @@ describe('Long/Short Position Drawing (SL/TP, Order Type Inference, OHLC Lifecyc
         'light',
       );
       expect(ctxVertOff.fillText).not.toHaveBeenCalled();
+    });
+
+    it('renders CANCELLED label/bounds for cancelled positions and multi-segment stepped zones without EDITED label', () => {
+      const cancelledPos: PositionDrawing = {
+        id: 'render-cancelled',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.079,
+        stopLoss: 1.0775,
+        takeProfit: 1.083,
+        status: 'cancelled',
+        cancelledTime: 1600,
+      };
+
+      const ctxCancelled = createMockContext();
+      renderPosition(
+        ctxCancelled as unknown as CanvasRenderingContext2D,
+        cancelledPos,
+        baseCandles,
+        createMockTimeScale(baseCandles) as never,
+        createMockSeries() as never,
+        1000,
+        false,
+        'M5',
+        { M5: 300 },
+        'light',
+      );
+
+      const cancelledTexts = ctxCancelled.fillText.mock.calls.map((c) =>
+        String(c[0]),
+      );
+      expect(cancelledTexts.some((t) => t.includes('CANCELLED'))).toBe(true);
+
+      const editedPos: PositionDrawing = {
+        id: 'render-edited',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        initialEntryPrice: 1.082,
+        initialStopLoss: 1.08,
+        initialTakeProfit: 1.086,
+        entryPrice: 1.082,
+        stopLoss: 1.0815,
+        takeProfit: 1.088,
+        modifications: [
+          {
+            time: 1600,
+            stopLoss: 1.0815,
+            takeProfit: 1.088,
+          },
+        ],
+      };
+
+      const ctxEdited = createMockContext();
+      renderPosition(
+        ctxEdited as unknown as CanvasRenderingContext2D,
+        editedPos,
+        baseCandles,
+        createMockTimeScale(baseCandles) as never,
+        createMockSeries() as never,
+        1000,
+        false,
+        'M5',
+        { M5: 300 },
+        'light',
+      );
+
+      const editedTexts = ctxEdited.fillText.mock.calls.map((c) =>
+        String(c[0]),
+      );
+      expect(editedTexts.some((t) => t.includes('EDITED'))).toBe(false);
+      expect(ctxEdited.fillRect.mock.calls.length).toBeGreaterThanOrEqual(4);
+      expect(ctxEdited.setLineDash).toHaveBeenCalledWith([3, 3]);
+    });
+
+    it('renders translucent position labels so candles remain visible behind them', () => {
+      const widePos: PositionDrawing = {
+        id: 'render-translucent-labels',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.085,
+      };
+      const wideTimeScale = {
+        timeToCoordinate: vi.fn((t: unknown) => {
+          const idx = baseCandles.findIndex((c) => c.time === Number(t));
+          if (idx === -1) return null;
+          return 60 + idx * 60;
+        }),
+      };
+
+      for (const theme of ['light', 'dark'] as const) {
+        const fillStyles: string[] = [];
+        const ctx = createMockContext();
+        ctx.fill = vi.fn(() => {
+          fillStyles.push(String(ctx.fillStyle));
+        });
+
+        renderPosition(
+          ctx as unknown as CanvasRenderingContext2D,
+          widePos,
+          baseCandles,
+          wideTimeScale as never,
+          createMockSeries() as never,
+          1000,
+          false,
+          'M5',
+          { M5: 300 },
+          theme,
+        );
+
+        expect(fillStyles.length).toBeGreaterThanOrEqual(3);
+        for (const fs of fillStyles) {
+          const m = fs.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/);
+          expect(m).not.toBeNull();
+          const alpha = Number(m![1]);
+          expect(alpha).toBeGreaterThan(0);
+          expect(alpha).toBeLessThanOrEqual(0.45);
+        }
+
+        const texts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+        expect(texts.some((t) => t.includes('TP HIT'))).toBe(true);
+        expect(texts.some((t) => t.startsWith('Target:'))).toBe(true);
+        expect(texts.some((t) => t.startsWith('Stop:'))).toBe(true);
+      }
     });
   });
 

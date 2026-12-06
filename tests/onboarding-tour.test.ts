@@ -124,6 +124,12 @@ describe('Driver.js Onboarding Tour (English, Progressive Discovery & Dont Remin
     expect(selectors).toContain('#tour-replay-bar');
     expect(selectors).toContain('#btn-chart-info');
     expect(selectors).toContain('#btn-show-hide-item');
+    expect(selectors).toContain('#tour-news-strip');
+
+    const newsStep = defs.find((d) => d.id === 'news');
+    expect(newsStep?.step.element).toBe('#tour-news-strip');
+    expect(newsStep?.step.popover?.side).toBe('top');
+    expect(newsStep?.step.popover?.align).toBe('center');
   });
 
   it('suppresses automatic tour when dontRemindAgain is enabled while preserving manual replay and ? pointer', () => {
@@ -201,6 +207,22 @@ describe('Driver.js Onboarding Tour (English, Progressive Discovery & Dont Remin
       'utf8',
     );
     expect(mainSource).toContain('driver.js/dist/driver.css');
+
+    const forexChartSource = fs.readFileSync(
+      path.join(root, 'src', 'components', 'Chart', 'ForexChart.tsx'),
+      'utf8',
+    );
+    expect(forexChartSource).toContain('tour-news-strip');
+    expect(forexChartSource).toContain('pointer-events-none');
+    expect(forexChartSource).toContain('priceScaleWidth');
+    expect(forexChartSource).toContain('timeScaleHeight');
+
+    const tourServiceSource = fs.readFileSync(
+      path.join(root, 'src', 'utils', 'onboardingTourService.ts'),
+      'utf8',
+    );
+    expect(tourServiceSource).toContain("selector === '#tour-news-strip'");
+    expect(tourServiceSource).toContain('#tour-chart-area');
   });
 
   it('defers the ? button pointer until the tour finishes instead of interrupting on checkbox toggle', () => {

@@ -1,8 +1,18 @@
 import type React from 'react';
-import { useRef, useEffect, useMemo } from 'react';
-import { Eye, EyeOff, X, Layers } from 'lucide-react';
+import { useRef, useEffect, useMemo, useState } from 'react';
+import {
+  Eye,
+  EyeOff,
+  X,
+  Layers,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
 import { type ChartElement } from '../../types/chart.js';
-import { parseTimeframeDuration } from '../../utils/timeframeService.js';
+import {
+  groupElementsByTimeframeAndType,
+  type ElementTypeGroup,
+} from '../../utils/elementGrouping.js';
 
 export interface LineItemsPopoverProps {
   isOpen: boolean;
@@ -11,6 +21,7 @@ export interface LineItemsPopoverProps {
   elementVisibility: { [id: string]: boolean };
   onToggleElementVisibility: (id: string) => void;
   onToggleTimeframeVisibility?: (timeframe: string, visible: boolean) => void;
+  onSetElementsVisibility?: (ids: string[], visible: boolean) => void;
   hoveredElementId: string | null;
   onHoverElement: (id: string | null) => void;
   rightOffset?: number;
@@ -25,6 +36,7 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
   elementVisibility,
   onToggleElementVisibility,
   onToggleTimeframeVisibility,
+  onSetElementsVisibility,
   hoveredElementId,
   onHoverElement,
   rightOffset,
@@ -32,6 +44,12 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
   onMouseLeave,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
+  const [collapsedTypes, setCollapsedTypes] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [collapsedTimeframes, setCollapsedTimeframes] = useState<
+    Record<string, boolean>
+  >({});
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -50,25 +68,15 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
     };
   }, [isOpen, onClose]);
 
-  const groupedElements = useMemo(() => {
-    const groups: { [tf: string]: ChartElement[] } = {};
-    for (const el of elements) {
-      const tf = el.sourceTimeframe || 'Common';
-      if (!groups[tf]) {
-        groups[tf] = [];
-      }
-      groups[tf].push(el);
-    }
-    return groups;
-  }, [elements]);
+  const timeframeGroups = useMemo(
+    () => groupElementsByTimeframeAndType(elements),
+    [elements],
+  );
 
-  const sortedTimeframes = useMemo(() => {
-    return Object.keys(groupedElements).sort((a, b) => {
-      if (a === 'Common') return 1;
-      if (b === 'Common') return -1;
-      return parseTimeframeDuration(b) - parseTimeframeDuration(a);
-    });
-  }, [groupedElements]);
+  const sortedTimeframes = useMemo(
+    () => timeframeGroups.map((g) => g.timeframe),
+    [timeframeGroups],
+  );
 
   const isElementVisible = (el: ChartElement) => {
     if (elementVisibility[el.id] !== undefined) {
@@ -81,7 +89,8 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
     if (onToggleTimeframeVisibility) {
       onToggleTimeframeVisibility(tf, targetVisible);
     } else {
-      const tfElements = groupedElements[tf] || [];
+      const tfGroup = timeframeGroups.find((g) => g.timeframe === tf);
+      const tfElements = tfGroup ? tfGroup.elements : [];
       for (const el of tfElements) {
         const isCurrentVisible = isElementVisible(el);
         if (isCurrentVisible !== targetVisible) {
@@ -91,11 +100,30 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
     }
   };
 
+  const handleToggleTypeGroup = (
+    typeElements: ChartElement[],
+    targetVisible: boolean,
+  ) => {
+    if (onSetElementsVisibility) {
+      onSetElementsVisibility(
+        typeElements.map((el) => el.id),
+        targetVisible,
+      );
+    } else {
+      for (const el of typeElements) {
+        if (isElementVisible(el) !== targetVisible) {
+          onToggleElementVisibility(el.id);
+        }
+      }
+    }
+  };
+
   if (!isOpen) return null;
 
   const isSingleTimeframe = sortedTimeframes.length === 1;
-  const singleTf = isSingleTimeframe ? sortedTimeframes[0]! : null;
-  const singleTfElements = singleTf ? groupedElements[singleTf] || [] : [];
+  const singleTfGroup = isSingleTimeframe ? timeframeGroups[0] || null : null;
+  const singleTf = singleTfGroup ? singleTfGroup.timeframe : null;
+  const singleTfElements = singleTfGroup ? singleTfGroup.elements : [];
   const singleTfAnyVisible = singleTfElements.some(isElementVisible);
 
   const renderElementItem = (el: ChartElement) => {
@@ -156,6 +184,72 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
     );
   };
 
+  const renderTypeGroup = (tf: string, group: ElementTypeGroup) => {
+    const anyVisible = group.elements.some(isElementVisible);
+    const visibleCount = group.elements.filter(isElementVisible).length;
+    const collapseKey = `${tf}::${group.type}`;
+    const isCollapsed = Boolean(collapsedTypes[collapseKey]);
+
+    return (
+      <div
+        key={collapseKey}
+        className="space-y-1 p-1.5 rounded-lg bg-white/70 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/70"
+        data-testid={`type-group-${tf}-${group.type}`}
+      >
+        <div className="flex items-center justify-between px-1.5 py-0.5 rounded-md bg-slate-100/80 dark:bg-slate-800/60">
+          <button
+            type="button"
+            onClick={() =>
+              setCollapsedTypes((prev) => ({
+                ...prev,
+                [collapseKey]: !prev[collapseKey],
+              }))
+            }
+            className="flex items-center gap-1 min-w-0 flex-1 text-left cursor-pointer text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+            )}
+            <span className="font-semibold text-[11px] truncate">
+              {group.label}
+            </span>
+            <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono shrink-0">
+              {visibleCount}/{group.elements.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleToggleTypeGroup(group.elements, !anyVisible)}
+            className={`flex items-center gap-1 p-1 rounded cursor-pointer transition-colors shrink-0 ${
+              anyVisible
+                ? 'text-sky-600 dark:text-sky-400 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                : 'text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+            }`}
+            title={
+              anyVisible ? `Hide all ${group.label}` : `Show all ${group.label}`
+            }
+            data-testid={`toggle-type-${tf}-${group.type}`}
+          >
+            {anyVisible ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
+
+        {!isCollapsed && (
+          <div className="space-y-1">
+            {group.elements.map(renderElementItem)}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       ref={panelRef}
@@ -212,15 +306,21 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
       </div>
 
       <div className="overflow-y-auto p-2 space-y-2.5 max-h-[60vh]">
-        {isSingleTimeframe ? (
-          <div className="space-y-1">
-            {singleTfElements.map(renderElementItem)}
+        {isSingleTimeframe && singleTfGroup ? (
+          <div className="space-y-2">
+            {singleTfGroup.typeGroups.map((tg) =>
+              renderTypeGroup(singleTfGroup.timeframe, tg),
+            )}
           </div>
         ) : (
-          sortedTimeframes.map((tf) => {
-            const tfElements = groupedElements[tf] || [];
+          timeframeGroups.map((tfGroup) => {
+            const tf = tfGroup.timeframe;
+            const tfElements = tfGroup.elements;
             const anyVisible = tfElements.some(isElementVisible);
             const visibleCount = tfElements.filter(isElementVisible).length;
+            const isTfCollapsed = Boolean(collapsedTimeframes[tf]);
+            const tfLabel =
+              tf === 'Common' ? 'Common Drawings' : `Timeframe ${tf}`;
 
             return (
               <div
@@ -229,17 +329,38 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
                 data-testid={`timeframe-group-${tf}`}
               >
                 <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-semibold text-[11px] text-slate-700 dark:text-slate-200 tracking-wide">
-                      {tf === 'Common' ? 'Common Drawings' : `Timeframe ${tf}`}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedTimeframes((prev) => ({
+                        ...prev,
+                        [tf]: !prev[tf],
+                      }))
+                    }
+                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white"
+                    aria-expanded={!isTfCollapsed}
+                    title={
+                      isTfCollapsed
+                        ? `Expand ${tfLabel}`
+                        : `Collapse ${tfLabel}`
+                    }
+                    data-testid={`collapse-tf-${tf}`}
+                  >
+                    {isTfCollapsed ? (
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                    )}
+                    <span className="font-semibold text-[11px] tracking-wide truncate">
+                      {tfLabel}
                     </span>
-                    <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-white/90 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono">
+                    <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-white/90 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono shrink-0">
                       {visibleCount}/{tfElements.length}
                     </span>
-                  </div>
+                  </button>
                   <button
                     onClick={() => handleToggleTimeframe(tf, !anyVisible)}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer transition-colors ${
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer transition-colors shrink-0 ${
                       anyVisible
                         ? 'text-sky-600 dark:text-sky-400 hover:bg-slate-300/60 dark:hover:bg-slate-700'
                         : 'text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-300/60 dark:hover:bg-slate-700'
@@ -260,9 +381,11 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
                   </button>
                 </div>
 
-                <div className="space-y-1">
-                  {tfElements.map(renderElementItem)}
-                </div>
+                {!isTfCollapsed && (
+                  <div className="space-y-1.5">
+                    {tfGroup.typeGroups.map((tg) => renderTypeGroup(tf, tg))}
+                  </div>
+                )}
               </div>
             );
           })

@@ -20,6 +20,7 @@ import {
   type StepTimeframePatch,
   type ChartReplayStep,
   type PositionDrawing,
+  type PositionModification,
   type PositionOrderType,
   type PositionSide,
   type PositionStatus,
@@ -651,9 +652,72 @@ export function normalizeDrawings(
         rawStatus === 'open' ||
         rawStatus === 'tp' ||
         rawStatus === 'sl' ||
-        rawStatus === 'missed'
+        rawStatus === 'missed' ||
+        rawStatus === 'cancelled'
           ? rawStatus
+          : rawStatus === 'canceled'
+            ? 'cancelled'
+            : undefined;
+
+      const rawCancelledTime = d.cancelledTime ?? d.canceledTime;
+      const cancelledTime =
+        rawCancelledTime !== undefined
+          ? normalizeTimestamp(rawCancelledTime as number | string)
           : undefined;
+
+      let modifications: PositionModification[] | undefined;
+      if (Array.isArray(d.modifications) && d.modifications.length > 0) {
+        const parsedMods: PositionModification[] = [];
+        for (const rawMod of d.modifications) {
+          if (!rawMod || typeof rawMod !== 'object') continue;
+          const m = rawMod as Record<string, unknown>;
+          const modTime =
+            m.time !== undefined
+              ? normalizeTimestamp(m.time as number | string)
+              : undefined;
+          if (modTime === undefined) continue;
+          const rawModStatus =
+            typeof m.status === 'string' ? m.status.toLowerCase().trim() : '';
+          const modStatus: PositionStatus | undefined =
+            rawModStatus === 'pending' ||
+            rawModStatus === 'open' ||
+            rawModStatus === 'tp' ||
+            rawModStatus === 'sl' ||
+            rawModStatus === 'missed' ||
+            rawModStatus === 'cancelled'
+              ? rawModStatus
+              : rawModStatus === 'canceled'
+                ? 'cancelled'
+                : undefined;
+          const rawModCancelledTime = m.cancelledTime ?? m.canceledTime;
+          const modCancelledTime =
+            rawModCancelledTime !== undefined
+              ? normalizeTimestamp(rawModCancelledTime as number | string)
+              : undefined;
+          const modItem: PositionModification = {
+            time: modTime,
+            ...(typeof m.entryPrice === 'number'
+              ? { entryPrice: m.entryPrice }
+              : {}),
+            ...(typeof m.stopLoss === 'number' ? { stopLoss: m.stopLoss } : {}),
+            ...(typeof m.takeProfit === 'number'
+              ? { takeProfit: m.takeProfit }
+              : {}),
+            ...(m.toTime !== undefined
+              ? { toTime: normalizeTimestamp(m.toTime as number | string) }
+              : {}),
+            ...(modStatus ? { status: modStatus } : {}),
+            ...(modCancelledTime !== undefined
+              ? { cancelledTime: modCancelledTime }
+              : {}),
+            ...(typeof m.note === 'string' ? { note: m.note } : {}),
+          };
+          parsedMods.push(modItem);
+        }
+        if (parsedMods.length > 0) {
+          modifications = parsedMods;
+        }
+      }
 
       const normalizedType: PositionDrawing['type'] =
         rawType === 'long' || rawType === 'short' || rawType === 'trade'
@@ -697,7 +761,18 @@ export function normalizeDrawings(
           d.closedTime !== undefined
             ? normalizeTimestamp(d.closedTime as number | string)
             : undefined,
+        ...(cancelledTime !== undefined ? { cancelledTime } : {}),
         exitPrice: typeof d.exitPrice === 'number' ? d.exitPrice : undefined,
+        ...(typeof d.initialEntryPrice === 'number'
+          ? { initialEntryPrice: d.initialEntryPrice }
+          : {}),
+        ...(typeof d.initialStopLoss === 'number'
+          ? { initialStopLoss: d.initialStopLoss }
+          : {}),
+        ...(typeof d.initialTakeProfit === 'number'
+          ? { initialTakeProfit: d.initialTakeProfit }
+          : {}),
+        ...(modifications ? { modifications } : {}),
         label:
           typeof d.label === 'string'
             ? d.label
@@ -1654,6 +1729,36 @@ function normalizeDrawingMutations(
         patchObj.toTime = normalizeTimestamp(
           patchObj.toTime as number | string,
         );
+      }
+      if (patchObj.filledTime !== undefined) {
+        patchObj.filledTime = normalizeTimestamp(
+          patchObj.filledTime as number | string,
+        );
+      }
+      if (patchObj.closedTime !== undefined) {
+        patchObj.closedTime = normalizeTimestamp(
+          patchObj.closedTime as number | string,
+        );
+      }
+      if (
+        patchObj.cancelledTime !== undefined ||
+        patchObj.canceledTime !== undefined
+      ) {
+        patchObj.cancelledTime = normalizeTimestamp(
+          (patchObj.cancelledTime ?? patchObj.canceledTime) as number | string,
+        );
+        delete patchObj.canceledTime;
+      }
+      if (patchObj.editedAt !== undefined) {
+        patchObj.editedAt = normalizeTimestamp(
+          patchObj.editedAt as number | string,
+        );
+      }
+      if (
+        typeof patchObj.status === 'string' &&
+        patchObj.status.toLowerCase().trim() === 'canceled'
+      ) {
+        patchObj.status = 'cancelled';
       }
       updates.push(patchObj as DrawingPatch);
     }

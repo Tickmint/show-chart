@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const REQUIRED_FIXTURES = [
   'EUR_USD_test_data.json.gz',
@@ -13,7 +15,7 @@ const REQUIRED_FIXTURES = [
 
 function parseCliArgs(argv, scriptDir) {
   let targetDir = scriptDir;
-  let generatorPath = path.join(scriptDir, 'generate_test_data.py');
+  let generatorPath = path.join(scriptDir, 'generate_test_data.ts');
   let force = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -63,19 +65,36 @@ function inspectTargetDir(targetDir) {
   return { missingOrEmpty, rawJsonFiles };
 }
 
-function getPythonCandidates(generatorPath, targetDir) {
-  const scriptArgs = [generatorPath, '--output-dir', targetDir];
-  if (process.platform === 'win32') {
-    return [
-      { command: 'python', args: scriptArgs },
-      { command: 'py', args: ['-3', ...scriptArgs] },
-      { command: 'python3', args: scriptArgs },
-    ];
+function runTypeScriptGenerator(generatorPath, targetDir) {
+  const source = fs.readFileSync(generatorPath, 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  });
+
+  const tmpFile = path.join(
+    os.tmpdir(),
+    `show-chart-gen-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
+  );
+  fs.writeFileSync(tmpFile, transpiled.outputText, 'utf8');
+
+  try {
+    return spawnSync(process.execPath, [tmpFile, '--output-dir', targetDir], {
+      cwd: targetDir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // ignore temp cleanup failure
+      }
+    }
   }
-  return [
-    { command: 'python3', args: scriptArgs },
-    { command: 'python', args: scriptArgs },
-  ];
 }
 
 function main() {
@@ -104,33 +123,14 @@ function main() {
 
   fs.mkdirSync(targetDir, { recursive: true });
 
-  const candidates = getPythonCandidates(generatorPath, targetDir);
-  const failures = [];
-  let succeeded = false;
-
-  for (const candidate of candidates) {
-    const result = spawnSync(candidate.command, candidate.args, {
-      cwd: targetDir,
-      encoding: 'utf8',
-      stdio: 'pipe',
-    });
-
-    if (!result.error && result.status === 0) {
-      succeeded = true;
-      break;
-    }
-
+  const result = runTypeScriptGenerator(generatorPath, targetDir);
+  if (result.error || result.status !== 0) {
     const detail = result.error
       ? result.error.message
       : (result.stderr || result.stdout || `exit code ${result.status}`).trim();
-    failures.push(`${candidate.command}: ${detail}`);
-  }
-
-  if (!succeeded) {
-    console.error('[ensure-test-data] Failed to run test data generator:');
-    for (const failure of failures) {
-      console.error(`  - ${failure}`);
-    }
+    console.error(
+      `[ensure-test-data] Failed to run test data generator: ${detail}`,
+    );
     process.exit(1);
   }
 

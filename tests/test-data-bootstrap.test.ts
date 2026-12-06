@@ -48,6 +48,14 @@ afterEach(() => {
 
 describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
   it('generates all 4 compressed .json.gz fixtures in an empty directory with no raw .json files', () => {
+    const fixturesDir = path.join(root, 'tests', 'fixtures');
+    expect(fs.existsSync(path.join(fixturesDir, 'generate_test_data.ts'))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(fixturesDir, 'generate_test_data.py'))).toBe(
+      false,
+    );
+
     const tmpDir = createTempDir();
 
     const result = runBootstrapper(['--dir', tmpDir]);
@@ -108,7 +116,7 @@ describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
 
   it('fails with non-zero exit code and clear stderr when generator script is missing', () => {
     const tmpDir = createTempDir();
-    const missingGenerator = path.join(tmpDir, 'does_not_exist.py');
+    const missingGenerator = path.join(tmpDir, 'does_not_exist.ts');
 
     const result = runBootstrapper([
       '--dir',

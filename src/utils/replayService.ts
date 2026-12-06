@@ -8,6 +8,9 @@ import {
   type DrawingMutations,
   type DrawingPatch,
   type ForexChartData,
+  type PositionDrawing,
+  type PositionModification,
+  type PositionStatus,
   type TimeframeData,
 } from '../types/chart.js';
 
@@ -61,11 +64,36 @@ export function getStepMetadata(
   };
 }
 
+function cloneDrawing(drawing: Drawing): Drawing {
+  const copy = { ...drawing } as Drawing;
+  if (
+    copy.type === 'position' ||
+    copy.type === 'long' ||
+    copy.type === 'short' ||
+    copy.type === 'trade'
+  ) {
+    const pos = copy as PositionDrawing;
+    if (Array.isArray(pos.modifications)) {
+      pos.modifications = pos.modifications.map((m) => ({ ...m }));
+    }
+  }
+  return copy;
+}
+
+function toOptionalUnixSeconds(val: unknown): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  return val > 1e11 ? Math.floor(val / 1000) : Math.floor(val);
+}
+
 function normalizePatchedDrawing(
   existing: Drawing,
   patch: DrawingPatch,
+  stepTime?: number,
 ): Drawing {
-  const merged = { ...existing, ...patch } as Record<string, unknown>;
+  const merged = { ...cloneDrawing(existing), ...patch } as Record<
+    string,
+    unknown
+  >;
   const type = merged.type;
 
   if (
@@ -96,6 +124,97 @@ function normalizePatchedDrawing(
     }
   }
 
+  if (
+    type === 'position' ||
+    type === 'long' ||
+    type === 'short' ||
+    type === 'trade'
+  ) {
+    const existingPos = existing as PositionDrawing;
+    const rawStatus =
+      typeof patch.status === 'string'
+        ? patch.status.toLowerCase().trim()
+        : undefined;
+    const isCancelPatch =
+      patch.cancel === true ||
+      rawStatus === 'cancelled' ||
+      rawStatus === 'canceled';
+
+    if (isCancelPatch) {
+      merged.status = 'cancelled';
+      const resolvedCancelTime =
+        toOptionalUnixSeconds(patch.cancelledTime) ??
+        toOptionalUnixSeconds(patch.canceledTime) ??
+        toOptionalUnixSeconds(patch.editedAt) ??
+        toOptionalUnixSeconds(stepTime);
+      if (resolvedCancelTime !== undefined) {
+        merged.cancelledTime = resolvedCancelTime;
+      }
+      delete merged.cancel;
+      delete merged.canceledTime;
+    }
+
+    const hasPositionMutation =
+      isCancelPatch ||
+      patch.entryPrice !== undefined ||
+      patch.stopLoss !== undefined ||
+      patch.takeProfit !== undefined ||
+      patch.toTime !== undefined ||
+      patch.status !== undefined ||
+      patch.cancelledTime !== undefined;
+
+    if (hasPositionMutation) {
+      if (merged.initialEntryPrice === undefined) {
+        merged.initialEntryPrice = existingPos.entryPrice;
+      }
+      if (merged.initialStopLoss === undefined) {
+        merged.initialStopLoss = existingPos.stopLoss;
+      }
+      if (merged.initialTakeProfit === undefined) {
+        merged.initialTakeProfit = existingPos.takeProfit;
+      }
+
+      const editTime =
+        toOptionalUnixSeconds(patch.editedAt) ??
+        toOptionalUnixSeconds(patch.cancelledTime) ??
+        toOptionalUnixSeconds(patch.canceledTime) ??
+        toOptionalUnixSeconds(stepTime);
+
+      if (editTime !== undefined) {
+        const prevMods = Array.isArray(existingPos.modifications)
+          ? existingPos.modifications.map((m) => ({ ...m }))
+          : [];
+        const modEntry: PositionModification = {
+          time: editTime,
+          ...(typeof patch.entryPrice === 'number'
+            ? { entryPrice: patch.entryPrice }
+            : {}),
+          ...(typeof patch.stopLoss === 'number'
+            ? { stopLoss: patch.stopLoss }
+            : {}),
+          ...(typeof patch.takeProfit === 'number'
+            ? { takeProfit: patch.takeProfit }
+            : {}),
+          ...(toOptionalUnixSeconds(patch.toTime) !== undefined
+            ? { toTime: toOptionalUnixSeconds(patch.toTime) }
+            : {}),
+          ...(typeof merged.status === 'string' && patch.status !== undefined
+            ? { status: merged.status as PositionStatus }
+            : isCancelPatch
+              ? { status: 'cancelled' as PositionStatus }
+              : {}),
+          ...(toOptionalUnixSeconds(merged.cancelledTime) !== undefined &&
+          isCancelPatch
+            ? { cancelledTime: toOptionalUnixSeconds(merged.cancelledTime) }
+            : {}),
+          ...(typeof patch.note === 'string' ? { note: patch.note } : {}),
+        };
+        prevMods.push(modEntry);
+        merged.modifications = prevMods;
+      }
+    }
+  }
+
   return merged as unknown as Drawing;
 }
 
@@ -104,6 +223,7 @@ function applyDrawingMutationsToList(
   mutations: DrawingMutations,
   defaultSourceTimeframe?: string,
   fallbackList?: Drawing[],
+  stepTime?: number,
 ): void {
   if (Array.isArray(mutations.remove) && mutations.remove.length > 0) {
     const removeSet = new Set(mutations.remove);
@@ -142,13 +262,18 @@ function applyDrawingMutationsToList(
       if (!patch || typeof patch.id !== 'string') continue;
       const idx = drawings.findIndex((d) => d.id === patch.id);
       if (idx >= 0) {
-        drawings[idx] = normalizePatchedDrawing(drawings[idx]!, patch);
+        drawings[idx] = normalizePatchedDrawing(
+          drawings[idx]!,
+          patch,
+          stepTime,
+        );
       } else if (fallbackList) {
         const fbIdx = fallbackList.findIndex((d) => d.id === patch.id);
         if (fbIdx >= 0) {
           fallbackList[fbIdx] = normalizePatchedDrawing(
             fallbackList[fbIdx]!,
             patch,
+            stepTime,
           );
         }
       }
@@ -401,7 +526,7 @@ export function resolveChartDataAtStep(
   }
 
   const commonDrawings = sourceData.commonDrawings
-    ? sourceData.commonDrawings.map((d) => ({ ...d }))
+    ? sourceData.commonDrawings.map(cloneDrawing)
     : [];
 
   const timeframes: Record<string, TimeframeData> = {};
@@ -415,7 +540,7 @@ export function resolveChartDataAtStep(
     indexMaps[tfKey] = idxMap;
     timeframes[tfKey] = {
       candles: candlesCopy,
-      drawings: tfVal.drawings ? tfVal.drawings.map((d) => ({ ...d })) : [],
+      drawings: tfVal.drawings ? tfVal.drawings.map(cloneDrawing) : [],
     };
   }
 
@@ -424,7 +549,13 @@ export function resolveChartDataAtStep(
     if (!step) continue;
 
     if (step.commonDrawings) {
-      applyDrawingMutationsToList(commonDrawings, step.commonDrawings);
+      applyDrawingMutationsToList(
+        commonDrawings,
+        step.commonDrawings,
+        undefined,
+        undefined,
+        step.time,
+      );
     }
 
     if (step.timeframes) {
@@ -457,6 +588,7 @@ export function resolveChartDataAtStep(
             tfPatch.drawings,
             tfKey,
             commonDrawings,
+            step.time,
           );
         }
       }

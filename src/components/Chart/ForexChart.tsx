@@ -128,6 +128,11 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
     }, []);
 
     const lastPriceScaleWidthRef = useRef<number>(0);
+    const newsStripRef = useRef<HTMLDivElement>(null);
+    const lastNewsStripBoundsRef = useRef<{ right: number; bottom: number }>({
+      right: -1,
+      bottom: -1,
+    });
     const lastViewportResetKeyRef = useRef<string | undefined>(undefined);
     const prevCandleCountRef = useRef<number>(0);
     const prevFirstCandleTimeRef = useRef<number | null>(null);
@@ -193,6 +198,22 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         latestPropsRef.current.onPriceScaleWidthChange?.(priceScaleWidth);
       }
       const timeScaleHeight = chart.timeScale().height();
+      const newsStripEl = newsStripRef.current;
+      if (newsStripEl) {
+        const nextRight = Math.max(0, priceScaleWidth) + 10;
+        const nextBottom = Math.max(0, timeScaleHeight) + 10;
+        if (
+          lastNewsStripBoundsRef.current.right !== nextRight ||
+          lastNewsStripBoundsRef.current.bottom !== nextBottom
+        ) {
+          lastNewsStripBoundsRef.current = {
+            right: nextRight,
+            bottom: nextBottom,
+          };
+          newsStripEl.style.right = `${nextRight}px`;
+          newsStripEl.style.bottom = `${nextBottom}px`;
+        }
+      }
       const paneWidth = Math.max(0, width - priceScaleWidth);
       const paneHeight = Math.max(0, height - timeScaleHeight);
 
@@ -944,6 +965,18 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           ref={canvasRef}
           onMouseLeave={() => onHoverDrawing(null)}
           className="absolute top-0 left-0 pointer-events-none z-10"
+        />
+        <div
+          id="tour-news-strip"
+          ref={newsStripRef}
+          aria-hidden="true"
+          className="absolute pointer-events-none"
+          style={{
+            left: '10px',
+            right: '70px',
+            bottom: '38px',
+            height: '24px',
+          }}
         />
         {hoveredNews && (
           <div

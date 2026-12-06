@@ -213,11 +213,12 @@ export function buildOnboardingTourSteps(
     steps.push({
       id: 'news',
       step: {
-        element: '#tour-chart-area',
+        element: '#tour-news-strip',
         popover: {
           title: 'News Events',
           description:
             'Economic news markers appear along the bottom of candles. Hover over any news icon to inspect its impact level, title, and release time.',
+          side: 'top',
           align: 'center',
         },
       },
@@ -297,6 +298,14 @@ export function startOnboardingTour(
         resolvedDefs.push({
           ...def,
           step: { ...def.step, element: '#btn-replay-toggle' },
+        });
+      } else if (
+        selector === '#tour-news-strip' &&
+        document.querySelector('#tour-chart-area')
+      ) {
+        resolvedDefs.push({
+          ...def,
+          step: { ...def.step, element: '#tour-chart-area' },
         });
       }
     } else {

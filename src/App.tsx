@@ -691,6 +691,7 @@ export const App: React.FC = () => {
               displayName: elName,
               color: labelColor,
               sourceTimeframe: srcTf,
+              category: 'label',
               drawings: [labelDrawing],
               colors: [labelColor],
             });
@@ -742,6 +743,23 @@ export const App: React.FC = () => {
       const baseMap = prev.caseKey === activeCaseKey ? prev.map : {};
       const next = { ...baseMap };
       for (const id of targetIds) {
+        next[id] = targetVisible;
+      }
+      return {
+        caseKey: activeCaseKey,
+        map: next,
+      };
+    });
+  };
+
+  const handleSetElementsVisibility = (
+    ids: string[],
+    targetVisible: boolean,
+  ) => {
+    setVisibilityState((prev) => {
+      const baseMap = prev.caseKey === activeCaseKey ? prev.map : {};
+      const next = { ...baseMap };
+      for (const id of ids) {
         next[id] = targetVisible;
       }
       return {
@@ -1198,6 +1216,7 @@ export const App: React.FC = () => {
               elementVisibility={elementVisibility}
               onToggleElementVisibility={handleToggleElementVisibility}
               onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
+              onSetElementsVisibility={handleSetElementsVisibility}
               hoveredElementId={hoveredElementId}
               onHoverElement={setHoveredElementId}
               onMouseEnter={handleElementsMouseEnter}

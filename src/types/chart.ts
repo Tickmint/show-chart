@@ -84,7 +84,19 @@ export type PriceOption = 'high' | 'low' | 'open' | 'close' | number;
 export type LineDirection = 'up' | 'down';
 export type PositionSide = 'long' | 'short';
 export type PositionOrderType = 'market' | 'limit' | 'stop';
-export type PositionStatus = 'pending' | 'open' | 'tp' | 'sl' | 'missed';
+export type PositionStatus =
+  'pending' | 'open' | 'tp' | 'sl' | 'missed' | 'cancelled';
+
+export interface PositionModification {
+  time: number;
+  entryPrice?: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  toTime?: number;
+  status?: PositionStatus;
+  cancelledTime?: number;
+  note?: string;
+}
 
 export interface BaseDrawing {
   id: string;
@@ -220,7 +232,12 @@ export interface PositionDrawing extends BaseDrawing {
   status?: PositionStatus;
   filledTime?: number | string;
   closedTime?: number | string;
+  cancelledTime?: number | string;
   exitPrice?: number;
+  initialEntryPrice?: number;
+  initialStopLoss?: number;
+  initialTakeProfit?: number;
+  modifications?: PositionModification[];
   label?: string;
 }
 
@@ -262,12 +279,16 @@ export function isPositionDrawing(
   );
 }
 
+export type ElementCategoryKey =
+  'line' | 'zone' | 'poi' | 'pibo' | 'position' | 'label' | 'other';
+
 export interface ChartElement {
   id: string;
   name: string;
   displayName?: string;
   color: string;
   sourceTimeframe?: string;
+  category?: ElementCategoryKey;
   drawings: Drawing[];
   colors: string[];
 }
