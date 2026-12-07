@@ -8,7 +8,12 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const root = path.resolve(__dirname, '..');
-const ensureScriptPath = path.join(root, 'test_data', 'ensure-test-data.mjs');
+const ensureScriptPath = path.join(
+  root,
+  'tests',
+  'fixtures',
+  'ensure-test-data.mjs',
+);
 
 const REQUIRED_FIXTURES = [
   'EUR_USD_test_data.json.gz',
@@ -43,6 +48,14 @@ afterEach(() => {
 
 describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
   it('generates all 4 compressed .json.gz fixtures in an empty directory with no raw .json files', () => {
+    const fixturesDir = path.join(root, 'tests', 'fixtures');
+    expect(fs.existsSync(path.join(fixturesDir, 'generate_test_data.ts'))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(fixturesDir, 'generate_test_data.py'))).toBe(
+      false,
+    );
+
     const tmpDir = createTempDir();
 
     const result = runBootstrapper(['--dir', tmpDir]);
@@ -103,7 +116,7 @@ describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
 
   it('fails with non-zero exit code and clear stderr when generator script is missing', () => {
     const tmpDir = createTempDir();
-    const missingGenerator = path.join(tmpDir, 'does_not_exist.py');
+    const missingGenerator = path.join(tmpDir, 'does_not_exist.ts');
 
     const result = runBootstrapper([
       '--dir',
@@ -122,23 +135,23 @@ describe('Test Data Bootstrapper & CI Fixture Wiring', () => {
     ) as { scripts?: Record<string, string> };
 
     expect(pkg.scripts?.['prepare:test-data']).toBe(
-      'node test_data/ensure-test-data.mjs',
+      'node tests/fixtures/ensure-test-data.mjs',
     );
-    expect(pkg.scripts?.test).toBe('npm run prepare:test-data && vitest run');
-    expect(pkg.scripts?.verify).toContain('npm run test');
+    expect(pkg.scripts?.test).toBe('pnpm run prepare:test-data && vitest run');
+    expect(pkg.scripts?.verify).toContain('pnpm run test');
 
     const prCheckWorkflow = fs.readFileSync(
       path.join(root, '.github', 'workflows', 'pr-check.yml'),
       'utf8',
     );
-    expect(prCheckWorkflow).toContain('npm run prepare:test-data');
-    expect(prCheckWorkflow).toContain('npm run verify');
+    expect(prCheckWorkflow).toContain('pnpm run prepare:test-data');
+    expect(prCheckWorkflow).toContain('pnpm run verify');
 
     const deployWorkflow = fs.readFileSync(
       path.join(root, '.github', 'workflows', 'deploy.yml'),
       'utf8',
     );
-    expect(deployWorkflow).toContain('npm run prepare:test-data');
-    expect(deployWorkflow).toContain('npm run verify');
+    expect(deployWorkflow).toContain('pnpm run prepare:test-data');
+    expect(deployWorkflow).toContain('pnpm run verify');
   });
 });

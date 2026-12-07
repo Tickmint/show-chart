@@ -194,14 +194,16 @@ describe('Zone / Box Drawing Feature (Multi-Timeframe & Padding Rules)', () => {
     it('should verify EUR_USD_test_data.json.gz contains valid multi-timeframe Zone & Box drawings', () => {
       const rawJsonPath = path.join(
         root,
-        'test_data',
+        'tests',
+        'fixtures',
         'EUR_USD_test_data.json',
       );
       expect(fs.existsSync(rawJsonPath)).toBe(false);
 
       const testDataPath = path.join(
         root,
-        'test_data',
+        'tests',
+        'fixtures',
         'EUR_USD_test_data.json.gz',
       );
       expect(fs.existsSync(testDataPath)).toBe(true);

@@ -13,8 +13,7 @@ Tài liệu này cung cấp toàn bộ quy trình thiết lập từ A đến Z 
    - 2.3. [Tạo API Token Đọc Dữ Liệu (R2 & D1 Read)](#23-tạo-api-token-đọc-dữ-liệu-r2--d1-read)
    - 2.4. [Tạo Token Deploy Cloudflare Pages](#24-tạo-token-deploy-cloudflare-pages)
 3. [Cấu Hình GitHub Secrets & File .env](#3-cấu-hình-github-secrets--file-env)
-4. [Cơ Chế Điều Hướng & Đa Kịch Bản (Multi-Scenario)](#4-cơ-chế-điều-hướng--đa-kịch-bản-multi-scenario)
-5. [Quy Trình Vận Hành & CI/CD](#5-quy-trình-vận-hành--cicd)
+4. [Rate Limiting Theo IP Cho Subdomain *.pages.dev (Tích Hợp Sẵn Trong Code)](#4-rate-limiting-theo-ip-cho-subdomain-pagesdev-tích-hợp-sẵn-trong-code)
 
 ---
 
@@ -88,3 +87,21 @@ Sao chép mã này vào biến `VITE_CLOUDFLARE_D1_DATABASE_ID` trong file `.env
 | `VITE_CLOUDFLARE_API_TOKEN`        | API Token quyền R2 Read & D1 Read (Bước 2.3) |
 | `VITE_CLOUDFLARE_R2_BUCKET_NAME`   | Tên bucket R2, mặc định `tickmint-case-data` |
 | `VITE_CLOUDFLARE_D1_DATABASE_ID`   | Database ID của Cloudflare D1 (Bước 2.2)     |
+
+---
+
+## 4. Rate Limiting Theo IP Cho Subdomain *.pages.dev
+
+Hệ thống bảo vệ toàn bộ API proxy (`/api/cloudflare/*` - nơi truy vấn D1 Database và đọc nến từ R2 Storage) bằng thuật toán Rate Limiting theo địa chỉ IP.
+Bạn có thể thay đổi số lượng request tối đa hoặc thời gian giới hạn mà không cần sửa code, trực tiếp tại màn hình **`Workers & Pages > tickmint > Settings`**:
+
+1. Vào **Workers & Pages** ➔ chọn dự án **`tickmint`** ➔ chọn tab **`Settings`**.
+2. Tìm đến mục **`Variables and secrets`** ➔ bấm nút **`+ Add`** (hoặc nhấn nút Edit nếu đã có).
+3. Thêm các biến môi trường tùy chỉnh:
+
+| Tên Biến Môi Trường (Variable Name) | Kiểu (Type) | Giá Trị Mặc Định | Mô Tả Ý Nghĩa                                                             |
+| :---------------------------------- | :---------- | :--------------- | :------------------------------------------------------------------------ |
+| `RATE_LIMIT_MAX_REQUESTS`           | Plaintext   | `20`             | Số lượng request tối đa cho phép từ 1 địa chỉ IP trong 1 khung thời gian. |
+| `RATE_LIMIT_WINDOW_SECONDS`         | Plaintext   | `60`             | Độ dài khung thời gian tính bằng giây (ví dụ: `60` cho 1 phút).           |
+
+4. Bấm **Save and deploy** (hoặc lưu lại). Ở lượt deploy tiếp theo hoặc request kế tiếp, Pages Functions sẽ tự động áp dụng thông số mới.

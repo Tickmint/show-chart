@@ -14,6 +14,16 @@ import {
   type PiboDrawing,
   type PiboLevelConfig,
   type PiboZone,
+  type DrawingMutations,
+  type DrawingPatch,
+  type CandleMutationPatch,
+  type StepTimeframePatch,
+  type ChartReplayStep,
+  type PositionDrawing,
+  type PositionModification,
+  type PositionOrderType,
+  type PositionSide,
+  type PositionStatus,
 } from '../types/chart.js';
 import { getTimeframeConversionRatio } from './timeframeService.js';
 
@@ -94,6 +104,13 @@ export function normalizeCandlePoi(raw: unknown): CandlePoiConfig | null {
       ? 'poi'
       : 'keyLevel';
 
+  const visible =
+    r.visible !== undefined
+      ? Boolean(r.visible)
+      : r.show !== undefined
+        ? Boolean(r.show)
+        : true;
+
   return {
     topPrice,
     bottomPrice,
@@ -111,6 +128,7 @@ export function normalizeCandlePoi(raw: unknown): CandlePoiConfig | null {
     textColor: typeof r.textColor === 'string' ? r.textColor : undefined,
     subType,
     displayName: typeof r.displayName === 'string' ? r.displayName : undefined,
+    visible,
   };
 }
 
@@ -469,16 +487,29 @@ export function normalizeDrawings(
     const rawType =
       typeof d.type === 'string' ? d.type.toLowerCase().trim() : '';
 
+    const isPosition =
+      rawType === 'position' ||
+      rawType === 'long' ||
+      rawType === 'short' ||
+      rawType === 'trade' ||
+      rawType === 'order' ||
+      rawType === 'long_position' ||
+      rawType === 'short_position' ||
+      (d.entryPrice !== undefined &&
+        (d.stopLoss !== undefined || d.takeProfit !== undefined));
+
     const isPibo =
-      rawType === 'pibo' ||
-      rawType === 'fibonacci' ||
-      rawType === 'fib' ||
-      rawType === 'pibonacci' ||
-      Boolean(d.isPibo) ||
-      Boolean(d.isFibonacci) ||
-      Boolean(d.pibo);
+      !isPosition &&
+      (rawType === 'pibo' ||
+        rawType === 'fibonacci' ||
+        rawType === 'fib' ||
+        rawType === 'pibonacci' ||
+        Boolean(d.isPibo) ||
+        Boolean(d.isFibonacci) ||
+        Boolean(d.pibo));
 
     const isKeyLevel =
+      !isPosition &&
       !isPibo &&
       (rawType === 'keylevel' ||
         rawType === 'key_level' ||
@@ -488,6 +519,7 @@ export function normalizeDrawings(
         Boolean(d.keyLevel));
 
     const isZoneOrBox =
+      !isPosition &&
       !isPibo &&
       !isKeyLevel &&
       (rawType === 'box' ||
@@ -526,6 +558,250 @@ export function normalizeDrawings(
           ? d.elementId.trim()
           : group ||
             (sourceTimeframe ? `Timeframe ${sourceTimeframe}` : 'Common'));
+
+    if (isPosition) {
+      const id =
+        typeof d.id === 'string'
+          ? d.id
+          : `pos-${sourceTimeframe || 'common'}-${index + 1}-${Math.random().toString(36).slice(2, 7)}`;
+
+      const entryPrice = Number(d.entryPrice ?? d.entry ?? 0);
+      const stopLoss = Number(d.stopLoss ?? d.sl ?? entryPrice);
+      const takeProfit = Number(d.takeProfit ?? d.tp ?? entryPrice);
+
+      const rawSide =
+        typeof d.side === 'string'
+          ? d.side.toLowerCase().trim()
+          : typeof d.direction === 'string'
+            ? d.direction.toLowerCase().trim()
+            : '';
+
+      const side: PositionSide =
+        rawSide === 'short' ||
+        rawSide === 'sell' ||
+        rawSide === 'down' ||
+        rawType === 'short' ||
+        rawType === 'short_position'
+          ? 'short'
+          : rawSide === 'long' ||
+              rawSide === 'buy' ||
+              rawSide === 'up' ||
+              rawType === 'long' ||
+              rawType === 'long_position'
+            ? 'long'
+            : takeProfit < entryPrice
+              ? 'short'
+              : 'long';
+
+      const fromTime =
+        d.fromTime !== undefined
+          ? normalizeTimestamp(d.fromTime as number | string)
+          : d.startTime !== undefined
+            ? normalizeTimestamp(d.startTime as number | string)
+            : d.time !== undefined
+              ? normalizeTimestamp(d.time as number | string)
+              : undefined;
+
+      const toTime =
+        d.toTime !== undefined
+          ? normalizeTimestamp(d.toTime as number | string)
+          : d.endTime !== undefined
+            ? normalizeTimestamp(d.endTime as number | string)
+            : undefined;
+
+      const candleCount =
+        typeof d.candleCount === 'number'
+          ? d.candleCount
+          : typeof d.targetCandleCount === 'number'
+            ? d.targetCandleCount
+            : undefined;
+
+      const isInfinite =
+        typeof d.isInfinite === 'boolean'
+          ? d.isInfinite
+          : d.mode === 'infinite'
+            ? true
+            : d.mode === 'finite'
+              ? false
+              : toTime === undefined && candleCount === undefined;
+
+      const mode =
+        d.mode === 'finite' || d.mode === 'infinite'
+          ? d.mode
+          : isInfinite
+            ? 'infinite'
+            : 'finite';
+
+      const rawOrderType =
+        typeof d.orderType === 'string'
+          ? d.orderType.toLowerCase().trim()
+          : undefined;
+      const orderType: PositionOrderType | undefined =
+        rawOrderType === 'market' ||
+        rawOrderType === 'limit' ||
+        rawOrderType === 'stop'
+          ? rawOrderType
+          : undefined;
+
+      const rawStatus =
+        typeof d.status === 'string'
+          ? d.status.toLowerCase().trim()
+          : undefined;
+      const status: PositionStatus | undefined =
+        rawStatus === 'pending' ||
+        rawStatus === 'open' ||
+        rawStatus === 'tp' ||
+        rawStatus === 'sl' ||
+        rawStatus === 'missed' ||
+        rawStatus === 'cancelled'
+          ? rawStatus
+          : rawStatus === 'canceled'
+            ? 'cancelled'
+            : undefined;
+
+      const rawCancelledTime = d.cancelledTime ?? d.canceledTime;
+      const cancelledTime =
+        rawCancelledTime !== undefined
+          ? normalizeTimestamp(rawCancelledTime as number | string)
+          : undefined;
+
+      let modifications: PositionModification[] | undefined;
+      if (Array.isArray(d.modifications) && d.modifications.length > 0) {
+        const parsedMods: PositionModification[] = [];
+        for (const rawMod of d.modifications) {
+          if (!rawMod || typeof rawMod !== 'object') continue;
+          const m = rawMod as Record<string, unknown>;
+          const modTime =
+            m.time !== undefined
+              ? normalizeTimestamp(m.time as number | string)
+              : undefined;
+          if (modTime === undefined) continue;
+          const rawModStatus =
+            typeof m.status === 'string' ? m.status.toLowerCase().trim() : '';
+          const modStatus: PositionStatus | undefined =
+            rawModStatus === 'pending' ||
+            rawModStatus === 'open' ||
+            rawModStatus === 'tp' ||
+            rawModStatus === 'sl' ||
+            rawModStatus === 'missed' ||
+            rawModStatus === 'cancelled'
+              ? rawModStatus
+              : rawModStatus === 'canceled'
+                ? 'cancelled'
+                : undefined;
+          const rawModCancelledTime = m.cancelledTime ?? m.canceledTime;
+          const modCancelledTime =
+            rawModCancelledTime !== undefined
+              ? normalizeTimestamp(rawModCancelledTime as number | string)
+              : undefined;
+          const modItem: PositionModification = {
+            time: modTime,
+            ...(typeof m.entryPrice === 'number'
+              ? { entryPrice: m.entryPrice }
+              : {}),
+            ...(typeof m.stopLoss === 'number' ? { stopLoss: m.stopLoss } : {}),
+            ...(typeof m.takeProfit === 'number'
+              ? { takeProfit: m.takeProfit }
+              : {}),
+            ...(m.toTime !== undefined
+              ? { toTime: normalizeTimestamp(m.toTime as number | string) }
+              : {}),
+            ...(modStatus ? { status: modStatus } : {}),
+            ...(modCancelledTime !== undefined
+              ? { cancelledTime: modCancelledTime }
+              : {}),
+            ...(typeof m.note === 'string' ? { note: m.note } : {}),
+          };
+          parsedMods.push(modItem);
+        }
+        if (parsedMods.length > 0) {
+          modifications = parsedMods;
+        }
+      }
+
+      const normalizedType: PositionDrawing['type'] =
+        rawType === 'long' || rawType === 'short' || rawType === 'trade'
+          ? rawType
+          : 'position';
+
+      const posItem: PositionDrawing = {
+        id,
+        type: normalizedType,
+        side,
+        orderType,
+        entryPrice,
+        stopLoss,
+        takeProfit,
+        mode,
+        isInfinite,
+        candleCount,
+        targetCandleCount: candleCount,
+        color:
+          typeof d.color === 'string'
+            ? d.color
+            : side === 'long'
+              ? '#22c55e'
+              : '#ef4444',
+        profitColor:
+          typeof d.profitColor === 'string' ? d.profitColor : undefined,
+        lossColor: typeof d.lossColor === 'string' ? d.lossColor : undefined,
+        entryLineColor:
+          typeof d.entryLineColor === 'string' ? d.entryLineColor : undefined,
+        indicatorColor:
+          typeof d.indicatorColor === 'string' ? d.indicatorColor : undefined,
+        showIndicator:
+          d.showIndicator !== undefined ? Boolean(d.showIndicator) : true,
+        showLabels: d.showLabels !== undefined ? Boolean(d.showLabels) : true,
+        status,
+        filledTime:
+          d.filledTime !== undefined
+            ? normalizeTimestamp(d.filledTime as number | string)
+            : undefined,
+        closedTime:
+          d.closedTime !== undefined
+            ? normalizeTimestamp(d.closedTime as number | string)
+            : undefined,
+        ...(cancelledTime !== undefined ? { cancelledTime } : {}),
+        exitPrice: typeof d.exitPrice === 'number' ? d.exitPrice : undefined,
+        ...(typeof d.initialEntryPrice === 'number'
+          ? { initialEntryPrice: d.initialEntryPrice }
+          : {}),
+        ...(typeof d.initialStopLoss === 'number'
+          ? { initialStopLoss: d.initialStopLoss }
+          : {}),
+        ...(typeof d.initialTakeProfit === 'number'
+          ? { initialTakeProfit: d.initialTakeProfit }
+          : {}),
+        ...(modifications ? { modifications } : {}),
+        label:
+          typeof d.label === 'string'
+            ? d.label
+            : typeof d.text === 'string'
+              ? d.text
+              : undefined,
+        element: elementName,
+        group,
+        displayName,
+        fromTime,
+        toTime,
+        fromCandleIndex:
+          typeof d.fromCandleIndex === 'number' ? d.fromCandleIndex : undefined,
+        toCandleIndex:
+          typeof d.toCandleIndex === 'number' ? d.toCandleIndex : undefined,
+        stretch,
+        visible,
+        description:
+          typeof d.description === 'string' ? d.description : undefined,
+        sourceTimeframe:
+          typeof d.sourceTimeframe === 'string' &&
+          d.sourceTimeframe.trim() !== ''
+            ? d.sourceTimeframe.trim()
+            : typeof d.timeframe === 'string' && d.timeframe.trim() !== ''
+              ? d.timeframe.trim()
+              : sourceTimeframe,
+      };
+      return posItem;
+    }
 
     if (isPibo) {
       const id =
@@ -1108,13 +1384,82 @@ function extractCandlePois(
           textPosition: 'right',
           subType: kl.subType,
           sourceTimeframe: timeframeKey,
-          visible: true,
+          visible: kl.visible !== false,
           stretch: true,
         });
       }
     }
   }
   return result;
+}
+
+export function decodeCandlesDelta(
+  raw: unknown,
+): Record<string, unknown>[] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = raw as {
+    s?: unknown;
+    t?: unknown;
+    o?: unknown;
+    h?: unknown;
+    l?: unknown;
+    c?: unknown;
+    e?: unknown;
+  };
+  if (
+    typeof payload.s !== 'number' ||
+    payload.s <= 0 ||
+    !Array.isArray(payload.t) ||
+    !Array.isArray(payload.o) ||
+    !Array.isArray(payload.h) ||
+    !Array.isArray(payload.l) ||
+    !Array.isArray(payload.c)
+  ) {
+    return null;
+  }
+
+  const s = payload.s;
+  const decimals = Math.max(0, Math.round(Math.log10(s)));
+  const len = payload.t.length;
+  const candles: Record<string, unknown>[] = [];
+  const extras =
+    payload.e && typeof payload.e === 'object'
+      ? (payload.e as Record<string, Record<string, unknown>>)
+      : undefined;
+
+  let prevTime = 0;
+  let prevCloseInt = 0;
+
+  for (let i = 0; i < len; i++) {
+    const timeVal = prevTime + Number(payload.t[i] ?? 0);
+    const openInt = prevCloseInt + Number(payload.o[i] ?? 0);
+    const highInt = openInt + Number(payload.h[i] ?? 0);
+    const lowInt = openInt - Number(payload.l[i] ?? 0);
+    const closeInt = openInt + Number(payload.c[i] ?? 0);
+
+    prevTime = timeVal;
+    prevCloseInt = closeInt;
+
+    const toPrice = (valInt: number) =>
+      decimals > 0 ? Number((valInt / s).toFixed(decimals)) : valInt / s;
+
+    const candle: Record<string, unknown> = {
+      time: timeVal,
+      open: toPrice(openInt),
+      high: toPrice(highInt),
+      low: toPrice(lowInt),
+      close: toPrice(closeInt),
+    };
+
+    const itemExtras = extras?.[String(i)];
+    if (itemExtras && typeof itemExtras === 'object') {
+      Object.assign(candle, itemExtras);
+    }
+
+    candles.push(candle);
+  }
+
+  return candles;
 }
 
 export function standardizeChartData(raw: unknown): ForexChartData {
@@ -1158,15 +1503,20 @@ export function standardizeChartData(raw: unknown): ForexChartData {
   );
 
   const timeframes: { [tf: string]: TimeframeData } = {};
+  let hasExplicitTimeframe = false;
 
   if (rawObj.timeframes && typeof rawObj.timeframes === 'object') {
+    hasExplicitTimeframe = true;
     for (const [tfKey, tfVal] of Object.entries(
       rawObj.timeframes as Record<string, unknown>,
     )) {
       if (tfVal && typeof tfVal === 'object') {
         const tfObj = tfVal as Record<string, unknown>;
-        if (Array.isArray(tfObj.candles)) {
-          const normCandles = normalizeCandles(tfObj.candles, tfKey);
+        const rawCandles = Array.isArray(tfObj.candles)
+          ? tfObj.candles
+          : decodeCandlesDelta(tfObj.candlesDelta);
+        if (Array.isArray(rawCandles)) {
+          const normCandles = normalizeCandles(rawCandles, tfKey);
           const rawDrawings = extractDrawingsWithGroups(
             tfObj.drawings ||
               tfObj.pois ||
@@ -1203,6 +1553,9 @@ export function standardizeChartData(raw: unknown): ForexChartData {
       }
     }
   } else if (Array.isArray(rawObj.candles)) {
+    hasExplicitTimeframe =
+      typeof rawObj.defaultTimeframe === 'string' &&
+      rawObj.defaultTimeframe.trim() !== '';
     const normCandles = normalizeCandles(rawObj.candles, 'D1');
     const rawDrawings = extractDrawingsWithGroups(
       rawObj.drawings ||
@@ -1322,6 +1675,8 @@ export function standardizeChartData(raw: unknown): ForexChartData {
           Record<string, unknown> | Array<{ key: string; value: unknown }>)
       : undefined;
 
+  const steps = normalizeReplaySteps(rawObj.steps, highestTf);
+
   return {
     symbol,
     title,
@@ -1336,7 +1691,270 @@ export function standardizeChartData(raw: unknown): ForexChartData {
     commonDrawings,
     timeframes,
     defaultTimeframe,
+    hasExplicitTimeframe,
+    ...(steps ? { steps } : {}),
   };
+}
+
+function normalizeDrawingMutations(
+  raw: unknown,
+  sourceTimeframe?: string,
+): DrawingMutations | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const mutations: DrawingMutations = {};
+
+  if (Array.isArray(obj.add) && obj.add.length > 0) {
+    mutations.add = extractDrawingsWithGroups(
+      obj.add,
+      undefined,
+      sourceTimeframe,
+    );
+  }
+
+  if (Array.isArray(obj.update) && obj.update.length > 0) {
+    const updates: DrawingPatch[] = [];
+    for (const item of obj.update) {
+      if (!item || typeof item !== 'object') continue;
+      const patchObj = { ...(item as Record<string, unknown>) };
+      if (typeof patchObj.id !== 'string' || patchObj.id.trim() === '') {
+        continue;
+      }
+      if (patchObj.fromTime !== undefined) {
+        patchObj.fromTime = normalizeTimestamp(
+          patchObj.fromTime as number | string,
+        );
+      }
+      if (patchObj.toTime !== undefined) {
+        patchObj.toTime = normalizeTimestamp(
+          patchObj.toTime as number | string,
+        );
+      }
+      if (patchObj.filledTime !== undefined) {
+        patchObj.filledTime = normalizeTimestamp(
+          patchObj.filledTime as number | string,
+        );
+      }
+      if (patchObj.closedTime !== undefined) {
+        patchObj.closedTime = normalizeTimestamp(
+          patchObj.closedTime as number | string,
+        );
+      }
+      if (
+        patchObj.cancelledTime !== undefined ||
+        patchObj.canceledTime !== undefined
+      ) {
+        patchObj.cancelledTime = normalizeTimestamp(
+          (patchObj.cancelledTime ?? patchObj.canceledTime) as number | string,
+        );
+        delete patchObj.canceledTime;
+      }
+      if (patchObj.editedAt !== undefined) {
+        patchObj.editedAt = normalizeTimestamp(
+          patchObj.editedAt as number | string,
+        );
+      }
+      if (
+        typeof patchObj.status === 'string' &&
+        patchObj.status.toLowerCase().trim() === 'canceled'
+      ) {
+        patchObj.status = 'cancelled';
+      }
+      updates.push(patchObj as DrawingPatch);
+    }
+    if (updates.length > 0) {
+      mutations.update = updates;
+    }
+  }
+
+  if (Array.isArray(obj.hide) && obj.hide.length > 0) {
+    const hideIds = obj.hide.filter(
+      (id): id is string => typeof id === 'string' && id.trim() !== '',
+    );
+    if (hideIds.length > 0) {
+      mutations.hide = hideIds;
+    }
+  }
+
+  if (Array.isArray(obj.remove) && obj.remove.length > 0) {
+    const removeIds = obj.remove.filter(
+      (id): id is string => typeof id === 'string' && id.trim() !== '',
+    );
+    if (removeIds.length > 0) {
+      mutations.remove = removeIds;
+    }
+  }
+
+  return Object.keys(mutations).length > 0 ? mutations : undefined;
+}
+
+function normalizeReplaySteps(
+  rawSteps: unknown,
+  highestTf: string,
+): ChartReplayStep[] | undefined {
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) return undefined;
+  const steps: ChartReplayStep[] = [];
+
+  for (const rawStep of rawSteps) {
+    if (!rawStep || typeof rawStep !== 'object') continue;
+    const sObj = rawStep as Record<string, unknown>;
+    const step: ChartReplayStep = {};
+
+    if (typeof sObj.id === 'string' && sObj.id.trim() !== '') {
+      step.id = sObj.id.trim();
+    }
+    if (sObj.time !== undefined) {
+      step.time = normalizeTimestamp(sObj.time as number | string);
+    }
+    if (typeof sObj.title === 'string' && sObj.title.trim() !== '') {
+      step.title = sObj.title.trim();
+    }
+    if (
+      typeof sObj.description === 'string' &&
+      sObj.description.trim() !== ''
+    ) {
+      step.description = sObj.description.trim();
+    }
+
+    const commonDrawings = normalizeDrawingMutations(
+      sObj.commonDrawings,
+      highestTf,
+    );
+    if (commonDrawings) {
+      step.commonDrawings = commonDrawings;
+    }
+
+    if (sObj.timeframes && typeof sObj.timeframes === 'object') {
+      const tfPatches: Record<string, StepTimeframePatch> = {};
+      for (const [tfKey, tfVal] of Object.entries(
+        sObj.timeframes as Record<string, unknown>,
+      )) {
+        if (!tfVal || typeof tfVal !== 'object') continue;
+        const tfObj = tfVal as Record<string, unknown>;
+        const tfPatch: StepTimeframePatch = {};
+
+        const rawCandles = Array.isArray(tfObj.candles)
+          ? tfObj.candles
+          : decodeCandlesDelta(tfObj.candlesDelta);
+        if (Array.isArray(rawCandles) && rawCandles.length > 0) {
+          tfPatch.candles = normalizeCandles(rawCandles, tfKey);
+        }
+
+        const drawings = normalizeDrawingMutations(tfObj.drawings, tfKey);
+        if (drawings) {
+          tfPatch.drawings = drawings;
+        }
+
+        if (
+          Array.isArray(tfObj.candleUpdates) &&
+          tfObj.candleUpdates.length > 0
+        ) {
+          const candleUpdates: CandleMutationPatch[] = [];
+          for (const rawUpd of tfObj.candleUpdates) {
+            if (!rawUpd || typeof rawUpd !== 'object') continue;
+            const updObj = rawUpd as Record<string, unknown>;
+            if (updObj.time === undefined) continue;
+            const patch: CandleMutationPatch = {
+              time: normalizeTimestamp(updObj.time as number | string),
+            };
+            if (
+              (Array.isArray(updObj.addLabels) &&
+                updObj.addLabels.length > 0) ||
+              (Array.isArray(updObj.addNews) && updObj.addNews.length > 0)
+            ) {
+              const normalizedDummy = normalizeCandles(
+                [
+                  {
+                    time: updObj.time,
+                    open: 0,
+                    high: 0,
+                    low: 0,
+                    close: 0,
+                    ...(Array.isArray(updObj.addLabels)
+                      ? { labels: updObj.addLabels }
+                      : {}),
+                    ...(Array.isArray(updObj.addNews)
+                      ? { news: updObj.addNews }
+                      : {}),
+                  },
+                ],
+                tfKey,
+              )[0];
+              if (
+                normalizedDummy?.labels &&
+                normalizedDummy.labels.length > 0
+              ) {
+                patch.addLabels = normalizedDummy.labels;
+              }
+              if (normalizedDummy?.news && normalizedDummy.news.length > 0) {
+                patch.addNews = normalizedDummy.news;
+              }
+            }
+            if (Array.isArray(updObj.updateLabels)) {
+              patch.updateLabels = updObj.updateLabels.filter(
+                (
+                  l,
+                ): l is CandleMutationPatch['updateLabels'] extends
+                  Array<infer U> | undefined
+                  ? U
+                  : never =>
+                  Boolean(
+                    l &&
+                    typeof l === 'object' &&
+                    typeof (l as Record<string, unknown>).id === 'string',
+                  ),
+              );
+            }
+            if (Array.isArray(updObj.hideLabels)) {
+              patch.hideLabels = updObj.hideLabels.filter(
+                (id): id is string => typeof id === 'string',
+              );
+            }
+            if (Array.isArray(updObj.removeLabels)) {
+              patch.removeLabels = updObj.removeLabels.filter(
+                (id): id is string => typeof id === 'string',
+              );
+            }
+            if (Array.isArray(updObj.updateNews)) {
+              patch.updateNews = updObj.updateNews.filter(
+                (
+                  n,
+                ): n is CandleMutationPatch['updateNews'] extends
+                  Array<infer U> | undefined
+                  ? U
+                  : never =>
+                  Boolean(
+                    n &&
+                    typeof n === 'object' &&
+                    typeof (n as Record<string, unknown>).id === 'string',
+                  ),
+              );
+            }
+            if (Array.isArray(updObj.removeNews)) {
+              patch.removeNews = updObj.removeNews.filter(
+                (id): id is string => typeof id === 'string',
+              );
+            }
+            candleUpdates.push(patch);
+          }
+          if (candleUpdates.length > 0) {
+            tfPatch.candleUpdates = candleUpdates;
+          }
+        }
+
+        if (Object.keys(tfPatch).length > 0) {
+          tfPatches[tfKey] = tfPatch;
+        }
+      }
+      if (Object.keys(tfPatches).length > 0) {
+        step.timeframes = tfPatches;
+      }
+    }
+
+    steps.push(step);
+  }
+
+  return steps.length > 0 ? steps : undefined;
 }
 
 export async function decompressGzip(
@@ -1409,6 +2027,7 @@ export interface ChartCase {
   id: string;
   name: string;
   title?: string;
+  caseName?: string;
   group?: string;
   filename: string;
   data: ForexChartData;
@@ -1465,6 +2084,7 @@ export async function parseMultipleChartFiles(
           id: file.name,
           name: cleanName,
           title,
+          caseName: title || cleanName,
           group,
           filename: file.name,
           data,

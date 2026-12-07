@@ -133,14 +133,16 @@ describe('Timeframe Conversions, 1-Way Downward Inheritance & Market Structure',
     it('should validate EUR_USD_test_data.json.gz schema, units, conversions, and Market Structure', () => {
       const rawJsonPath = path.join(
         root,
-        'test_data',
+        'tests',
+        'fixtures',
         'EUR_USD_test_data.json',
       );
       expect(fs.existsSync(rawJsonPath)).toBe(false);
 
       const testDataPath = path.join(
         root,
-        'test_data',
+        'tests',
+        'fixtures',
         'EUR_USD_test_data.json.gz',
       );
       expect(fs.existsSync(testDataPath)).toBe(true);
@@ -184,7 +186,9 @@ describe('Timeframe Conversions, 1-Way Downward Inheritance & Market Structure',
       const m5Drawings = content.timeframes?.M5?.drawings || [];
       expect(m5Drawings.length).toBeGreaterThanOrEqual(3);
       for (const d of m5Drawings) {
-        expect(d.element).toContain('Market Structure');
+        if (!['position', 'long', 'short'].includes(d.type)) {
+          expect(d.element).toContain('Market Structure');
+        }
         expect(d.sourceTimeframe).toBe('M5');
       }
       const m5LineElements = Array.from(
@@ -212,7 +216,9 @@ describe('Timeframe Conversions, 1-Way Downward Inheritance & Market Structure',
       const m2Drawings = content.timeframes?.M2?.drawings || [];
       expect(m2Drawings.length).toBeGreaterThanOrEqual(3);
       for (const d of m2Drawings) {
-        expect(d.element).toContain('Market Structure');
+        if (!['position', 'long', 'short'].includes(d.type)) {
+          expect(d.element).toContain('Market Structure');
+        }
         expect(d.sourceTimeframe).toBe('M2');
       }
       const m2LineElements = Array.from(
@@ -240,7 +246,9 @@ describe('Timeframe Conversions, 1-Way Downward Inheritance & Market Structure',
       const m1Drawings = content.timeframes?.M1?.drawings || [];
       expect(m1Drawings.length).toBeGreaterThanOrEqual(3);
       for (const d of m1Drawings) {
-        expect(d.element).toContain('Market Structure');
+        if (!['position', 'long', 'short'].includes(d.type)) {
+          expect(d.element).toContain('Market Structure');
+        }
         expect(d.sourceTimeframe).toBe('M1');
       }
       const m1LineElements = Array.from(

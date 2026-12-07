@@ -21,6 +21,7 @@ import {
   isLineDrawing,
   isPoiDrawing,
   isPiboDrawing,
+  isPositionDrawing,
 } from '../../types/chart.js';
 import { type ThemeMode } from '../../types/theme.js';
 import {
@@ -28,16 +29,30 @@ import {
   renderZone,
   renderPoi,
   renderPibo,
+  renderPosition,
   renderCandleNews,
   renderCandleLabels,
   type NewsAnchor,
 } from '../../utils/canvasDrawing.js';
 import { canInheritTimeframe } from '../../utils/timeframeService.js';
 import {
+  MIN_BAR_SPACING,
+  MAX_BAR_SPACING,
+  DEFAULT_BAR_SPACING,
+  DEFAULT_RIGHT_OFFSET,
+  DEFAULT_SCALE_MARGINS,
+  computeDefaultViewport,
+  computeReplayFollowRange,
+} from '../../utils/chartViewportService.js';
+import {
   THEME_PALETTES,
   getThemeChartOptions,
 } from '../../utils/themeService.js';
-import { formatDateTime } from '../../utils/chartInfoService.js';
+import {
+  formatDateTime,
+  formatChartPrice,
+  detectPricePrecision,
+} from '../../utils/chartInfoService.js';
 
 export interface ForexChartRef {
   resetView: () => void;
@@ -57,6 +72,8 @@ interface ForexChartProps {
   theme?: ThemeMode;
   onPriceScaleWidthChange?: (width: number) => void;
   isNewsVisible?: boolean;
+  viewportResetKey?: string;
+  isReplayPlaying?: boolean;
 }
 
 const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
@@ -75,6 +92,8 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       theme = 'dark',
       onPriceScaleWidthChange,
       isNewsVisible = true,
+      viewportResetKey,
+      isReplayPlaying = false,
     },
     ref,
   ) => {
@@ -109,6 +128,15 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
     }, []);
 
     const lastPriceScaleWidthRef = useRef<number>(0);
+    const newsStripRef = useRef<HTMLDivElement>(null);
+    const lastNewsStripBoundsRef = useRef<{ right: number; bottom: number }>({
+      right: -1,
+      bottom: -1,
+    });
+    const lastViewportResetKeyRef = useRef<string | undefined>(undefined);
+    const prevCandleCountRef = useRef<number>(0);
+    const prevFirstCandleTimeRef = useRef<number | null>(null);
+    const prevLastCandleTimeRef = useRef<number | null>(null);
 
     const latestPropsRef = useRef({
       candles,
@@ -123,6 +151,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       theme,
       onPriceScaleWidthChange,
       isNewsVisible,
+      isReplayPlaying,
     });
 
     useEffect(() => {
@@ -139,6 +168,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         theme,
         onPriceScaleWidthChange,
         isNewsVisible,
+        isReplayPlaying,
       };
     });
 
@@ -168,6 +198,22 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         latestPropsRef.current.onPriceScaleWidthChange?.(priceScaleWidth);
       }
       const timeScaleHeight = chart.timeScale().height();
+      const newsStripEl = newsStripRef.current;
+      if (newsStripEl) {
+        const nextRight = Math.max(0, priceScaleWidth) + 10;
+        const nextBottom = Math.max(0, timeScaleHeight) + 10;
+        if (
+          lastNewsStripBoundsRef.current.right !== nextRight ||
+          lastNewsStripBoundsRef.current.bottom !== nextBottom
+        ) {
+          lastNewsStripBoundsRef.current = {
+            right: nextRight,
+            bottom: nextBottom,
+          };
+          newsStripEl.style.right = `${nextRight}px`;
+          newsStripEl.style.bottom = `${nextBottom}px`;
+        }
+      }
       const paneWidth = Math.max(0, width - priceScaleWidth);
       const paneHeight = Math.max(0, height - timeScaleHeight);
 
@@ -226,6 +272,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           drawing.type !== 'keyLevel' &&
           drawing.type !== 'pibo' &&
           drawing.type !== 'fibonacci' &&
+          !isPositionDrawing(drawing) &&
           drawing.sourceTimeframe !== currentTf &&
           drawing.stretch === false
         ) {
@@ -262,6 +309,19 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
             );
           } else if (isPiboDrawing(drawing)) {
             renderPibo(
+              ctx,
+              drawing,
+              currentCandles,
+              timeScale,
+              series,
+              paneWidth,
+              isHovered,
+              currentTf,
+              tfUnits,
+              currentTheme,
+            );
+          } else if (isPositionDrawing(drawing)) {
+            renderPosition(
               ctx,
               drawing,
               currentCandles,
@@ -344,46 +404,18 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       const container = containerRef.current;
       if (!chart || !container || candleCount === 0) return;
 
-      const containerWidth = container.clientWidth || 1200;
-
-      let targetBarSpacing = 11;
-      if (candleCount <= 40) {
-        const coverageRatio = Math.min(
-          0.62,
-          Math.max(0.42, 0.7 - candleCount * 0.006),
-        );
-        const calculatedSpacing = Math.floor(
-          (containerWidth * coverageRatio) / candleCount,
-        );
-        targetBarSpacing = Math.min(65, Math.max(16, calculatedSpacing));
-      } else if (candleCount <= 70) {
-        targetBarSpacing = 14;
-      }
-
-      const visibleBars = Math.max(
-        candleCount + 6,
-        Math.floor(containerWidth / targetBarSpacing),
+      const viewport = computeDefaultViewport(
+        candleCount,
+        container.clientWidth || 1200,
       );
 
-      let from: number;
-      let to: number;
-
-      if (candleCount < visibleBars) {
-        const candleCenter = (candleCount - 1) / 2;
-        const halfVisible = visibleBars / 2;
-        from = candleCenter - halfVisible;
-        to = candleCenter + halfVisible;
-      } else {
-        const rightOffset = 12;
-        to = candleCount - 1 + rightOffset;
-        from = to - visibleBars;
-      }
-
       chart.timeScale().applyOptions({
-        barSpacing: targetBarSpacing,
-        minBarSpacing: 1,
+        barSpacing: viewport.barSpacing,
+        minBarSpacing: viewport.minBarSpacing,
       });
-      chart.timeScale().setVisibleLogicalRange({ from, to });
+      chart
+        .timeScale()
+        .setVisibleLogicalRange({ from: viewport.from, to: viewport.to });
       chart.priceScale('right').applyOptions({ autoScale: true });
     }, []);
 
@@ -444,16 +476,17 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         },
         localization: {
           timeFormatter: (time: number) => {
-            return formatDateTime(time, true);
+            return formatDateTime(time, false);
           },
+          priceFormatter: (price: number) => formatChartPrice(price),
         },
         timeScale: {
           ...themeOpts.timeScale,
           timeVisible: latestPropsRef.current.currentTimeframe !== 'D1',
           secondsVisible: false,
-          rightOffset: 12,
-          barSpacing: 11,
-          minBarSpacing: 1,
+          rightOffset: DEFAULT_RIGHT_OFFSET,
+          barSpacing: DEFAULT_BAR_SPACING,
+          minBarSpacing: MIN_BAR_SPACING,
           tickMarkFormatter: (
             time: Time,
             tickMarkType: number,
@@ -487,10 +520,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         },
         rightPriceScale: {
           ...themeOpts.rightPriceScale,
-          scaleMargins: {
-            top: 0.08,
-            bottom: 0.08,
-          },
+          scaleMargins: DEFAULT_SCALE_MARGINS,
         },
         kineticScroll: {
           touch: false,
@@ -519,9 +549,9 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         wickUpColor: palette.upCandleColor,
         wickDownColor: palette.downCandleColor,
         priceFormat: {
-          type: 'price',
-          precision: 5,
+          type: 'custom',
           minMove: 0.00001,
+          formatter: (price: number) => formatChartPrice(price),
         },
       });
       candlestickSeriesRef.current = candleSeries;
@@ -541,12 +571,6 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           pointerStartX = e.clientX;
           pointerStartY = e.clientY;
           isDraggingRef.current = true;
-          const step = () => {
-            if (!isDraggingRef.current) return;
-            redrawCanvas();
-            requestAnimationFrame(step);
-          };
-          requestAnimationFrame(step);
         }
       };
 
@@ -557,6 +581,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           if (dx > 3 || dy > 3) {
             markChartModified();
           }
+          requestCanvasRedraw();
         } else if (container) {
           const rect = container.getBoundingClientRect();
           const px = e.clientX - rect.left;
@@ -626,8 +651,8 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         const newTo = center + (currentRange.to - center) * scale;
         const newSpan = newTo - newFrom;
 
-        const minBarSpacing = 4;
-        const maxBarSpacing = 85;
+        const minBarSpacing = MIN_BAR_SPACING;
+        const maxBarSpacing = MAX_BAR_SPACING;
         const minSpan = Math.max(12, Math.floor(rect.width / maxBarSpacing));
         const maxSpan = Math.max(
           minSpan + 5,
@@ -751,17 +776,90 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
     useEffect(() => {
       if (!candlestickSeriesRef.current || candles.length === 0) return;
 
-      const chartCandles = candles.map((c) => ({
-        time: c.time as Time,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }));
-      candlestickSeriesRef.current.setData(chartCandles);
+      const isSameViewport =
+        viewportResetKey !== undefined &&
+        lastViewportResetKeyRef.current === viewportResetKey &&
+        prevCandleCountRef.current > 0;
+      const prevRange = isSameViewport
+        ? chartRef.current?.timeScale().getVisibleLogicalRange()
+        : null;
+      const prevCount = prevCandleCountRef.current;
 
-      applyDefaultView(candles.length);
-      resetChartModified();
+      if (!isSameViewport) {
+        const precision = detectPricePrecision(candles);
+        const minMove =
+          precision === 0 ? 1 : Number((10 ** -precision).toFixed(precision));
+        const priceFormatter = (price: number) =>
+          formatChartPrice(price, precision);
+        chartRef.current?.applyOptions({
+          localization: { priceFormatter },
+        });
+        candlestickSeriesRef.current.applyOptions({
+          priceFormat: {
+            type: 'custom',
+            minMove,
+            formatter: priceFormatter,
+          },
+        });
+      }
+
+      const canIncrementalUpdate =
+        isSameViewport &&
+        prevCount > 0 &&
+        candles.length >= prevCount &&
+        candles[0]!.time === prevFirstCandleTimeRef.current &&
+        prevLastCandleTimeRef.current !== null &&
+        candles[prevCount - 1]!.time >= prevLastCandleTimeRef.current;
+
+      if (canIncrementalUpdate) {
+        const startUpdateIdx = Math.max(0, prevCount - 1);
+        for (let i = startUpdateIdx; i < candles.length; i++) {
+          const c = candles[i]!;
+          candlestickSeriesRef.current.update({
+            time: c.time as Time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+          });
+        }
+      } else {
+        const chartCandles = candles.map((c) => ({
+          time: c.time as Time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        }));
+        candlestickSeriesRef.current.setData(chartCandles);
+      }
+
+      prevFirstCandleTimeRef.current = candles[0]!.time;
+      prevLastCandleTimeRef.current = candles[candles.length - 1]!.time;
+
+      if (!isSameViewport) {
+        applyDefaultView(candles.length);
+        resetChartModified();
+      } else if (prevRange && chartRef.current) {
+        const forceFollow =
+          Boolean(latestPropsRef.current.isReplayPlaying) &&
+          !isDraggingRef.current;
+        const nextRange = computeReplayFollowRange(
+          prevRange,
+          prevCount,
+          candles.length,
+          forceFollow,
+        );
+        chartRef.current.timeScale().setVisibleLogicalRange(nextRange);
+        if (forceFollow || !isChartModifiedRef.current) {
+          chartRef.current
+            .priceScale('right')
+            .applyOptions({ autoScale: true });
+        }
+      }
+
+      lastViewportResetKeyRef.current = viewportResetKey;
+      prevCandleCountRef.current = candles.length;
       requestCanvasRedraw();
 
       const pWidth = chartRef.current?.priceScale('right').width() ?? 0;
@@ -769,7 +867,33 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         lastPriceScaleWidthRef.current = pWidth;
         latestPropsRef.current.onPriceScaleWidthChange?.(pWidth);
       }
-    }, [candles, applyDefaultView, requestCanvasRedraw, resetChartModified]);
+    }, [
+      candles,
+      viewportResetKey,
+      applyDefaultView,
+      requestCanvasRedraw,
+      resetChartModified,
+    ]);
+
+    useEffect(() => {
+      if (!isReplayPlaying) return;
+      const chart = chartRef.current;
+      const count = latestPropsRef.current.candles.length;
+      if (!chart || count === 0) return;
+
+      const currentRange = chart.timeScale().getVisibleLogicalRange();
+      if (!currentRange) return;
+
+      const nextRange = computeReplayFollowRange(
+        currentRange,
+        count,
+        count,
+        true,
+      );
+      chart.timeScale().setVisibleLogicalRange(nextRange);
+      chart.priceScale('right').applyOptions({ autoScale: true });
+      requestCanvasRedraw();
+    }, [isReplayPlaying, requestCanvasRedraw]);
 
     useEffect(() => {
       resetChartModified();
@@ -794,6 +918,10 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         layout: {
           ...themeOpts.layout,
           background: { type: ColorType.Solid, color: palette.background },
+        },
+        rightPriceScale: {
+          ...themeOpts.rightPriceScale,
+          scaleMargins: DEFAULT_SCALE_MARGINS,
         },
       });
 
@@ -837,6 +965,18 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
           ref={canvasRef}
           onMouseLeave={() => onHoverDrawing(null)}
           className="absolute top-0 left-0 pointer-events-none z-10"
+        />
+        <div
+          id="tour-news-strip"
+          ref={newsStripRef}
+          aria-hidden="true"
+          className="absolute pointer-events-none"
+          style={{
+            left: '10px',
+            right: '70px',
+            bottom: '38px',
+            height: '24px',
+          }}
         />
         {hoveredNews && (
           <div

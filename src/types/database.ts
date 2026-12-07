@@ -8,14 +8,21 @@ export interface D1Case {
   updated_at?: number | string | null;
 }
 
-export interface D1CaseItem {
+export interface D1CaseGroup {
   id: string;
   case_id: string;
   name: string;
+}
+
+export interface D1CaseItem {
+  id: string;
+  case_id?: string | null;
+  group_id?: string | null;
+  name?: string | null;
   title?: string | null;
   description?: string | null;
   group_name?: string | null;
-  order_index: number;
+  order_index?: number | null;
   r2_key: string;
   created_at?: number | string | null;
   updated_at?: number | string | null;

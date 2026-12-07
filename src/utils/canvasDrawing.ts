@@ -10,11 +10,13 @@ import {
   type ZoneDrawing,
   type PoiDrawing,
   type PiboDrawing,
+  type PositionDrawing,
   type CandleNewsItem,
   type CandleLabelConfig,
 } from '../types/chart.js';
 import { type ThemeMode } from '../types/theme.js';
 import { THEME_PALETTES, adaptColorForTheme } from './themeService.js';
+import { evaluatePositionState } from './positionService.js';
 import {
   resolveAnchorPoint,
   resolveZoneBounds,
@@ -528,24 +530,31 @@ export function computePoiTextLayout({
   const textWidth = measureTextWidth(trimmedText);
   const textHeight = fontSize + 4;
 
+  const [visStart, visEnd] = getVisibleCandleIndexBounds(
+    candles,
+    timeScale,
+    12,
+  );
+  const visibleCoords = buildVisibleCandleCoords(
+    candles,
+    timeScale,
+    series,
+    visStart,
+    visEnd,
+  );
+
   const checkCandleOverlap = (
     xL: number,
     xR: number,
     yT: number,
     yB: number,
   ): boolean => {
-    for (let i = 0; i < candles.length; i++) {
-      const c = candles[i]!;
-      const cX = timeScale.timeToCoordinate(c.time as Time);
-      if (cX === null) continue;
-      if (cX + halfBar < xL || cX - halfBar > xR) continue;
+    for (let i = 0; i < visibleCoords.length; i++) {
+      const vc = visibleCoords[i]!;
+      if (vc.x + halfBar < xL || vc.x - halfBar > xR) continue;
 
-      const cHighY = series.priceToCoordinate(c.high);
-      const cLowY = series.priceToCoordinate(c.low);
-      if (cHighY === null || cLowY === null) continue;
-
-      const candleTop = Math.min(cHighY, cLowY);
-      const candleBottom = Math.max(cHighY, cLowY);
+      const candleTop = Math.min(vc.yHigh, vc.yLow);
+      const candleBottom = Math.max(vc.yHigh, vc.yLow);
 
       if (Math.max(candleTop, yT) <= Math.min(candleBottom, yB)) {
         return true;
@@ -555,11 +564,18 @@ export function computePoiTextLayout({
   };
 
   let maxCandleX = -Infinity;
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i]!;
-    const cX = timeScale.timeToCoordinate(c.time as Time);
-    if (cX !== null && cX > maxCandleX) {
-      maxCandleX = cX;
+  for (let i = 0; i < visibleCoords.length; i++) {
+    const cx = visibleCoords[i]!.x;
+    if (cx > maxCandleX) {
+      maxCandleX = cx;
+    }
+  }
+  if (maxCandleX === -Infinity && candles.length > 0) {
+    const lastX = timeScale.timeToCoordinate(
+      candles[candles.length - 1]!.time as Time,
+    );
+    if (lastX !== null) {
+      maxCandleX = lastX;
     }
   }
 
@@ -760,6 +776,7 @@ export function renderPoi(
 
   const bounds = resolvePoiBounds({
     fromTime: drawing.fromTime,
+    toTime: drawing.toTime,
     fromCandleIndex: drawing.fromCandleIndex,
     topPrice: drawing.topPrice,
     bottomPrice: drawing.bottomPrice,
@@ -827,6 +844,8 @@ export function renderPoi(
   } else {
     boxRight = paneWidth;
   }
+
+  if (boxRight < 0 || boxLeft > paneWidth) return;
 
   const boxWidth = Math.max(1, boxRight - boxLeft);
 
@@ -1177,12 +1196,472 @@ export function renderPibo(
 
 export const renderFibonacci = renderPibo;
 
+function formatPositionPrice(price: number): string {
+  if (!Number.isFinite(price)) return '';
+  if (Math.abs(price) >= 100) return price.toFixed(2);
+  if (Math.abs(price) >= 10) return price.toFixed(3);
+  return price.toFixed(5);
+}
+
+export function renderPosition(
+  ctx: CanvasRenderingContext2D,
+  drawing: PositionDrawing,
+  candles: Candle[],
+  timeScale: ITimeScaleApi<Time>,
+  series: ISeriesApi<'Candlestick'>,
+  paneWidth: number,
+  isHovered: boolean,
+  currentTimeframe?: string,
+  timeframeUnits?: Record<string, number>,
+  theme: ThemeMode = 'dark',
+): void {
+  if (candles.length === 0) return;
+
+  const evalState = evaluatePositionState(
+    drawing,
+    candles,
+    currentTimeframe,
+    timeframeUnits,
+  );
+  if (!evalState) return;
+
+  const xStartCoord = timeScale.timeToCoordinate(
+    evalState.startCandle.time as Time,
+  );
+  if (xStartCoord === null) return;
+
+  let halfBar = 5.5;
+  if (evalState.startIndex + 1 < candles.length) {
+    const xNext = timeScale.timeToCoordinate(
+      candles[evalState.startIndex + 1]!.time as Time,
+    );
+    if (xNext !== null) {
+      halfBar = Math.abs(xNext - xStartCoord) / 2;
+    }
+  } else if (evalState.startIndex - 1 >= 0) {
+    const xPrev = timeScale.timeToCoordinate(
+      candles[evalState.startIndex - 1]!.time as Time,
+    );
+    if (xPrev !== null) {
+      halfBar = Math.abs(xStartCoord - xPrev) / 2;
+    }
+  }
+
+  const boxLeft = xStartCoord - halfBar;
+
+  let boxRight: number;
+  if (evalState.status === 'cancelled' && evalState.cancelledCandle) {
+    const xCancelCoord = timeScale.timeToCoordinate(
+      evalState.cancelledCandle.time as Time,
+    );
+    boxRight = xCancelCoord !== null ? xCancelCoord + halfBar : paneWidth;
+  } else if (evalState.isInfinite) {
+    boxRight = paneWidth;
+  } else if (evalState.endCandle) {
+    const xEndCoord = timeScale.timeToCoordinate(
+      evalState.endCandle.time as Time,
+    );
+    if (xEndCoord !== null) {
+      boxRight = xEndCoord + halfBar;
+    } else {
+      const lastC = candles[candles.length - 1]!;
+      const lastX =
+        timeScale.timeToCoordinate(lastC.time as Time) ?? paneWidth - 20;
+      const targetTf = currentTimeframe || drawing.sourceTimeframe || 'M5';
+      const tgtDur = parseTimeframeDuration(targetTf, timeframeUnits);
+      const deltaBars = Math.max(
+        0,
+        ((evalState.endTime ?? lastC.time) - lastC.time) / tgtDur,
+      );
+      boxRight = lastX + deltaBars * (halfBar * 2) + halfBar;
+    }
+  } else if (evalState.endTime !== null) {
+    const lastC = candles[candles.length - 1]!;
+    const lastX =
+      timeScale.timeToCoordinate(lastC.time as Time) ?? paneWidth - 20;
+    const targetTf = currentTimeframe || drawing.sourceTimeframe || 'M5';
+    const tgtDur = parseTimeframeDuration(targetTf, timeframeUnits);
+    const deltaBars = Math.max(0, (evalState.endTime - lastC.time) / tgtDur);
+    boxRight = Math.min(paneWidth, lastX + deltaBars * (halfBar * 2) + halfBar);
+  } else {
+    boxRight = paneWidth;
+  }
+
+  if (boxRight < 0 || boxLeft > paneWidth) return;
+
+  const boxWidth = Math.max(4, boxRight - boxLeft);
+
+  const yEntry = series.priceToCoordinate(evalState.activeEntryPrice);
+  const yTp = series.priceToCoordinate(evalState.activeTakeProfit);
+  const ySl = series.priceToCoordinate(evalState.activeStopLoss);
+  if (yEntry === null || yTp === null || ySl === null) return;
+
+  const isCancelled = evalState.status === 'cancelled';
+  const isUnfilled =
+    evalState.status === 'pending' ||
+    evalState.status === 'missed' ||
+    (isCancelled && !evalState.filledCandle);
+
+  const tvGray = theme === 'dark' ? '#9598a1' : '#787b86';
+  const tpBase = adaptColorForTheme(drawing.profitColor || '#089981', theme);
+  const slBase = adaptColorForTheme(drawing.lossColor || '#f23645', theme);
+  const entryLineCol = drawing.entryLineColor
+    ? adaptColorForTheme(drawing.entryLineColor, theme)
+    : tvGray;
+
+  const tpTop = Math.min(yEntry, yTp);
+  const tpHeight = Math.max(1, Math.abs(yTp - yEntry));
+  const slTop = Math.min(yEntry, ySl);
+  const slHeight = Math.max(1, Math.abs(ySl - yEntry));
+  const outerTop = Math.min(yTp, ySl, yEntry);
+  const outerBottom = Math.max(yTp, ySl, yEntry);
+  const outerHeight = Math.max(2, outerBottom - outerTop);
+
+  ctx.save();
+
+  const zoneAlpha = isUnfilled
+    ? isHovered
+      ? 0.2
+      : 0.13
+    : isHovered
+      ? 0.24
+      : 0.16;
+
+  if (evalState.segments.length > 1) {
+    for (let sIdx = 0; sIdx < evalState.segments.length; sIdx++) {
+      const seg = evalState.segments[sIdx]!;
+      const isLastSeg = sIdx === evalState.segments.length - 1;
+      const xSegStart = timeScale.timeToCoordinate(seg.startTime as Time);
+      const xSegEnd = timeScale.timeToCoordinate(seg.endTime as Time);
+      const segLeft =
+        sIdx === 0
+          ? boxLeft
+          : xSegStart !== null
+            ? xSegStart - halfBar
+            : boxLeft;
+      const segRight = isLastSeg
+        ? boxRight
+        : xSegEnd !== null
+          ? xSegEnd + halfBar
+          : boxRight;
+      const segWidth = Math.max(2, segRight - segLeft);
+
+      const segYEntry = series.priceToCoordinate(seg.entryPrice);
+      const segYTp = series.priceToCoordinate(seg.takeProfit);
+      const segYSl = series.priceToCoordinate(seg.stopLoss);
+      if (segYEntry === null || segYTp === null || segYSl === null) continue;
+
+      const segAlpha = isLastSeg ? zoneAlpha : zoneAlpha * 0.55;
+      ctx.fillStyle = colorWithAlpha(tpBase, segAlpha);
+      ctx.fillRect(
+        segLeft,
+        Math.min(segYEntry, segYTp),
+        segWidth,
+        Math.max(1, Math.abs(segYTp - segYEntry)),
+      );
+      ctx.fillStyle = colorWithAlpha(slBase, segAlpha);
+      ctx.fillRect(
+        segLeft,
+        Math.min(segYEntry, segYSl),
+        segWidth,
+        Math.max(1, Math.abs(segYSl - segYEntry)),
+      );
+
+      ctx.beginPath();
+      ctx.strokeStyle = entryLineCol;
+      ctx.lineWidth = isHovered ? 1.25 : 1;
+      ctx.setLineDash(!isLastSeg || isUnfilled ? [4, 4] : []);
+      ctx.moveTo(segLeft, segYEntry);
+      ctx.lineTo(segRight, segYEntry);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (sIdx > 0 && segLeft >= 0 && segLeft <= paneWidth) {
+        const divTop = Math.min(segYTp, segYSl, segYEntry);
+        const divBottom = Math.max(segYTp, segYSl, segYEntry);
+        ctx.beginPath();
+        ctx.strokeStyle = tvGray;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.moveTo(segLeft, divTop);
+        ctx.lineTo(segLeft, divBottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  } else {
+    ctx.fillStyle = colorWithAlpha(tpBase, zoneAlpha);
+    ctx.fillRect(boxLeft, tpTop, boxWidth, tpHeight);
+
+    ctx.fillStyle = colorWithAlpha(slBase, zoneAlpha);
+    ctx.fillRect(boxLeft, slTop, boxWidth, slHeight);
+
+    ctx.beginPath();
+    ctx.strokeStyle = entryLineCol;
+    ctx.lineWidth = isHovered ? 1.25 : 1;
+    ctx.setLineDash(isUnfilled ? [4, 4] : []);
+    ctx.moveTo(boxLeft, yEntry);
+    ctx.lineTo(boxRight, yEntry);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  if (drawing.showIndicator !== false) {
+    if (
+      !isUnfilled &&
+      evalState.filledCandle &&
+      evalState.closedCandle !== null
+    ) {
+      const xFillRaw = timeScale.timeToCoordinate(
+        evalState.filledCandle.time as Time,
+      );
+      const xExitRaw = timeScale.timeToCoordinate(
+        evalState.closedCandle.time as Time,
+      );
+      const yExit = series.priceToCoordinate(evalState.exitPrice);
+
+      if (xFillRaw !== null && xExitRaw !== null && yExit !== null) {
+        const indicatorCol = drawing.indicatorColor
+          ? adaptColorForTheme(drawing.indicatorColor, theme)
+          : tvGray;
+        const outcomeCol =
+          evalState.status === 'tp' || evalState.isInProfit ? tpBase : slBase;
+
+        const progLeft = Math.min(xFillRaw, xExitRaw);
+        const progWidth = Math.abs(xExitRaw - xFillRaw);
+        const progTop = Math.min(yEntry, yExit);
+        const progHeight = Math.abs(yExit - yEntry);
+        if (progWidth >= 1 && progHeight >= 1) {
+          ctx.fillStyle = colorWithAlpha(outcomeCol, isHovered ? 0.3 : 0.22);
+          ctx.fillRect(progLeft, progTop, progWidth, progHeight);
+        }
+
+        ctx.beginPath();
+        ctx.strokeStyle = indicatorCol;
+        ctx.lineWidth = isHovered ? 1.5 : 1;
+        ctx.setLineDash([4, 4]);
+        ctx.moveTo(xFillRaw, yEntry);
+        ctx.lineTo(xExitRaw, yExit);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  if (drawing.showLabels !== false && boxWidth >= 48) {
+    const statusText =
+      evalState.status === 'tp'
+        ? 'TP HIT'
+        : evalState.status === 'sl'
+          ? 'SL HIT'
+          : evalState.status === 'open'
+            ? 'OPEN'
+            : evalState.status === 'cancelled'
+              ? 'CANCELLED'
+              : evalState.status === 'missed'
+                ? 'MISSED'
+                : 'PENDING';
+
+    const rrText =
+      evalState.riskRewardRatio > 0
+        ? `R:R 1:${evalState.riskRewardRatio.toFixed(1)}`
+        : '';
+
+    const line1 = `${evalState.orderTypeLabel} • ${statusText}`;
+    const line2 = rrText;
+
+    ctx.setLineDash([]);
+    ctx.font =
+      '600 10px Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const w1 = ctx.measureText(line1).width;
+    const w2 = line2 ? ctx.measureText(line2).width : 0;
+    const pillW = Math.max(w1, w2) + 16;
+    const pillH = line2 ? 30 : 20;
+    const pillX = boxLeft + boxWidth / 2 - pillW / 2;
+    const pillY = Math.min(yEntry - pillH / 2, outerBottom - pillH);
+
+    const pillCol =
+      isUnfilled || isCancelled
+        ? tvGray
+        : evalState.status === 'tp' || evalState.isInProfit
+          ? tpBase
+          : slBase;
+
+    const isDark = theme === 'dark';
+    const pillFillAlpha = isDark
+      ? isHovered
+        ? 0.42
+        : 0.3
+      : isHovered
+        ? 0.3
+        : 0.2;
+    const pillBorderAlpha = isDark ? 0.72 : 0.65;
+    const textHaloColor = isDark
+      ? 'rgba(15, 23, 42, 0.72)'
+      : 'rgba(255, 255, 255, 0.85)';
+
+    const getPillTextColor = (baseCol: string): string => {
+      if (isDark) return '#ffffff';
+      if (baseCol === tpBase) return '#065f46';
+      if (baseCol === slBase) return '#991b1b';
+      return '#334155';
+    };
+
+    const drawReadableText = (
+      text: string,
+      x: number,
+      y: number,
+      color: string,
+    ) => {
+      if (typeof ctx.strokeText === 'function') {
+        ctx.strokeStyle = textHaloColor;
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(text, x, y);
+      }
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+    };
+
+    if (pillX + pillW >= 0 && pillX <= paneWidth && pillY + pillH >= 0) {
+      ctx.fillStyle = colorWithAlpha(pillCol, pillFillAlpha);
+      if (typeof ctx.roundRect === 'function') {
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+        ctx.fill();
+        ctx.strokeStyle = colorWithAlpha(pillCol, pillBorderAlpha);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        ctx.fillRect(pillX, pillY, pillW, pillH);
+      }
+
+      const pillTextCol = getPillTextColor(pillCol);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (line2) {
+        drawReadableText(line1, pillX + pillW / 2, pillY + 10, pillTextCol);
+        drawReadableText(line2, pillX + pillW / 2, pillY + 21, pillTextCol);
+      } else {
+        drawReadableText(
+          line1,
+          pillX + pillW / 2,
+          pillY + pillH / 2 + 0.5,
+          pillTextCol,
+        );
+      }
+    }
+
+    if ((isHovered || boxWidth >= 140) && outerHeight >= 40) {
+      const drawEdgePill = (
+        text: string,
+        bgColor: string,
+        anchorY: number,
+        isAbove: boolean,
+      ) => {
+        ctx.font =
+          '600 10px Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        const tw = ctx.measureText(text).width;
+        const pw = tw + 14;
+        const ph = 18;
+        const px = boxLeft + boxWidth / 2 - pw / 2;
+        const py = isAbove ? anchorY - ph - 4 : anchorY + 4;
+        if (px + pw < 0 || px > paneWidth || py + ph < 0) return;
+        ctx.fillStyle = colorWithAlpha(bgColor, pillFillAlpha);
+        if (typeof ctx.roundRect === 'function') {
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 4);
+          ctx.fill();
+          ctx.strokeStyle = colorWithAlpha(bgColor, pillBorderAlpha);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          ctx.fillRect(px, py, pw, ph);
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawReadableText(
+          text,
+          px + pw / 2,
+          py + ph / 2 + 0.5,
+          getPillTextColor(bgColor),
+        );
+      };
+
+      const tpAbove = yTp <= yEntry;
+      drawEdgePill(
+        `Target: ${formatPositionPrice(evalState.activeTakeProfit)}`,
+        tpBase,
+        yTp,
+        tpAbove,
+      );
+      drawEdgePill(
+        `Stop: ${formatPositionPrice(evalState.activeStopLoss)}`,
+        slBase,
+        ySl,
+        !tpAbove,
+      );
+    }
+  }
+
+  ctx.restore();
+}
+
 export interface NewsAnchor {
   x: number;
   y: number;
   radius: number;
   candle: Candle;
   news: CandleNewsItem[];
+}
+
+interface VisibleCandleCoord {
+  x: number;
+  yHigh: number;
+  yLow: number;
+}
+
+function getVisibleCandleIndexBounds(
+  candles: Candle[],
+  timeScale: ITimeScaleApi<Time>,
+  padding = 12,
+): [number, number] {
+  if (candles.length === 0) return [0, -1];
+  const getRange = (
+    timeScale as unknown as {
+      getVisibleLogicalRange?: () => { from: number; to: number } | null;
+    }
+  ).getVisibleLogicalRange;
+  if (typeof getRange !== 'function') {
+    return [0, candles.length - 1];
+  }
+  const range = getRange.call(timeScale);
+  if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) {
+    return [0, candles.length - 1];
+  }
+  const startIdx = Math.max(0, Math.floor(range.from) - padding);
+  const endIdx = Math.min(candles.length - 1, Math.ceil(range.to) + padding);
+  return [startIdx, endIdx];
+}
+
+function buildVisibleCandleCoords(
+  candles: Candle[],
+  timeScale: ITimeScaleApi<Time>,
+  series: ISeriesApi<'Candlestick'>,
+  startIdx: number,
+  endIdx: number,
+): VisibleCandleCoord[] {
+  const coords: VisibleCandleCoord[] = [];
+  for (let i = startIdx; i <= endIdx; i++) {
+    const c = candles[i]!;
+    const x = timeScale.timeToCoordinate(c.time as Time);
+    if (x === null) continue;
+    const yHigh = series.priceToCoordinate(c.high);
+    const yLow = series.priceToCoordinate(c.low);
+    if (yHigh === null || yLow === null) continue;
+    coords.push({ x, yHigh, yLow });
+  }
+  return coords;
 }
 
 export function renderCandleNews(
@@ -1287,7 +1766,12 @@ export function renderCandleNews(
     }
   }
 
-  for (let i = 0; i < candles.length; i++) {
+  const [newsStartIdx, newsEndIdx] = getVisibleCandleIndexBounds(
+    candles,
+    timeScale,
+    10,
+  );
+  for (let i = newsStartIdx; i <= newsEndIdx; i++) {
     const c = candles[i]!;
     if (!c.news || c.news.length === 0) continue;
 
@@ -1409,6 +1893,7 @@ export function extractDrawingObstacles(
       const poi = d as PoiDrawing;
       const bounds = resolvePoiBounds({
         fromTime: poi.fromTime,
+        toTime: poi.toTime,
         fromCandleIndex: poi.fromCandleIndex,
         topPrice: poi.topPrice,
         bottomPrice: poi.bottomPrice,
@@ -1478,6 +1963,44 @@ export function extractDrawingObstacles(
               right: Math.max(xLeft, xRight),
               top: Math.min(yTop, yBottom),
               bottom: Math.max(yTop, yBottom),
+            });
+          }
+        }
+      }
+    } else if (
+      d.type === 'position' ||
+      d.type === 'long' ||
+      d.type === 'short' ||
+      d.type === 'trade'
+    ) {
+      const pos = d as PositionDrawing;
+      const evalState = evaluatePositionState(
+        pos,
+        candles,
+        targetTf,
+        timeframeUnits,
+      );
+      if (evalState) {
+        const xStart = timeScale.timeToCoordinate(
+          evalState.startCandle.time as Time,
+        );
+        if (xStart !== null) {
+          const xLeft = xStart - halfBar;
+          let xRight = paneWidth;
+          const endTarget = evalState.cancelledCandle ?? evalState.endCandle;
+          if (!evalState.isInfinite && endTarget) {
+            const xEnd = timeScale.timeToCoordinate(endTarget.time as Time);
+            if (xEnd !== null) xRight = xEnd + halfBar;
+          }
+          const yEntry = series.priceToCoordinate(evalState.activeEntryPrice);
+          const yTp = series.priceToCoordinate(evalState.activeTakeProfit);
+          const ySl = series.priceToCoordinate(evalState.activeStopLoss);
+          if (yEntry !== null && yTp !== null && ySl !== null) {
+            obstacles.push({
+              left: Math.min(xLeft, xRight),
+              right: Math.max(xLeft, xRight),
+              top: Math.min(yEntry, yTp, ySl),
+              bottom: Math.max(yEntry, yTp, ySl),
             });
           }
         }
@@ -1618,6 +2141,7 @@ export interface ComputeCalloutParams {
   currentTimeframe?: string;
   timeframeUnits?: Record<string, number>;
   obstacles?: ObstacleRect[];
+  precomputedVisibleCoords?: VisibleCandleCoord[];
 }
 
 export function computeCalloutLayout({
@@ -1633,6 +2157,7 @@ export function computeCalloutLayout({
   currentTimeframe,
   timeframeUnits,
   obstacles,
+  precomputedVisibleCoords,
 }: ComputeCalloutParams): CalloutLayoutResult | null {
   const candleX = timeScale.timeToCoordinate(candle.time as Time);
   if (candleX === null) return null;
@@ -1678,6 +2203,13 @@ export function computeCalloutLayout({
   let bestResult: CalloutLayoutResult | null = null;
   let minPenalty = Infinity;
 
+  const visibleCoords =
+    precomputedVisibleCoords ??
+    (() => {
+      const [sIdx, eIdx] = getVisibleCandleIndexBounds(candles, timeScale, 15);
+      return buildVisibleCandleCoords(candles, timeScale, series, sIdx, eIdx);
+    })();
+
   for (const pos of positions) {
     const tipX = candleX;
     const tipY = pos === 'above' ? yHigh : yLow;
@@ -1692,16 +2224,11 @@ export function computeCalloutLayout({
       let minCandleY = Infinity;
       let maxCandleY = -Infinity;
 
-      for (let i = 0; i < candles.length; i++) {
-        const c = candles[i]!;
-        const cX = timeScale.timeToCoordinate(c.time as Time);
-        if (cX === null) continue;
-        if (cX + 12 < boxLeft || cX - 12 > boxRight) continue;
-
-        const cH = series.priceToCoordinate(c.high);
-        const cL = series.priceToCoordinate(c.low);
-        if (cH !== null && cH < minCandleY) minCandleY = cH;
-        if (cL !== null && cL > maxCandleY) maxCandleY = cL;
+      for (let i = 0; i < visibleCoords.length; i++) {
+        const vc = visibleCoords[i]!;
+        if (vc.x + 12 < boxLeft || vc.x - 12 > boxRight) continue;
+        if (vc.yHigh < minCandleY) minCandleY = vc.yHigh;
+        if (vc.yLow > maxCandleY) maxCandleY = vc.yLow;
       }
 
       if (minCandleY === Infinity) minCandleY = yHigh;
@@ -1819,7 +2346,20 @@ export function renderCandleLabels(
     timeframeUnits,
   );
 
-  for (let i = 0; i < candles.length; i++) {
+  const [visStartIdx, visEndIdx] = getVisibleCandleIndexBounds(
+    candles,
+    timeScale,
+    15,
+  );
+  const precomputedVisibleCoords = buildVisibleCandleCoords(
+    candles,
+    timeScale,
+    series,
+    visStartIdx,
+    visEndIdx,
+  );
+
+  for (let i = visStartIdx; i <= visEndIdx; i++) {
     const c = candles[i]!;
 
     if (currentTimeframe) {
@@ -1829,6 +2369,9 @@ export function renderCandleLabels(
 
     const labelList = c.labels || (c.label ? [c.label] : []);
     if (labelList.length === 0) continue;
+
+    const candleX = timeScale.timeToCoordinate(c.time as Time);
+    if (candleX === null || candleX < -60 || candleX > paneWidth + 60) continue;
 
     for (let lIdx = 0; lIdx < labelList.length; lIdx++) {
       const label = labelList[lIdx]!;
@@ -1888,6 +2431,7 @@ export function renderCandleLabels(
           return ctx.measureText(str).width;
         },
         obstacles,
+        precomputedVisibleCoords,
       });
 
       if (!layout || !layout.visible) continue;

@@ -462,6 +462,7 @@ export function canInheritDrawing(
 
 export interface ResolvePoiParams {
   fromTime?: number | string;
+  toTime?: number | string;
   fromCandleIndex?: number;
   topPrice: number;
   bottomPrice: number;
@@ -496,6 +497,7 @@ export type ResolvedKeyLevelBounds = ResolvedPoiBounds;
 
 export function resolvePoiBounds({
   fromTime,
+  toTime,
   fromCandleIndex,
   topPrice,
   bottomPrice,
@@ -557,10 +559,11 @@ export function resolvePoiBounds({
   const midPrice = (resolvedTop + resolvedBottom) / 2;
 
   const count = candleCount ?? targetCandleCount;
+  const hasExplicitEnd = count !== undefined || toTime !== undefined;
   const resolvedIsInfinite =
     mode === 'infinite' ||
     isInfinite === true ||
-    (mode !== 'finite' && isInfinite !== false && count === undefined);
+    (mode !== 'finite' && isInfinite !== false && !hasExplicitEnd);
 
   if (resolvedIsInfinite) {
     return {
@@ -575,10 +578,23 @@ export function resolvePoiBounds({
     };
   }
 
-  const effectiveCount = count && count > 0 ? count : 1;
-  const totalDuration = effectiveCount * srcDuration;
-  const effectiveCandleCount = totalDuration / targetDuration;
-  const endTime = startCandle.time + totalDuration;
+  let effectiveCount: number;
+  let effectiveCandleCount: number;
+  let endTime: number;
+
+  if (toTime !== undefined) {
+    const rawToTime =
+      typeof toTime === 'number' ? toTime : normalizeTimestamp(toTime);
+    endTime = Math.max(startCandle.time, rawToTime);
+    const span = Math.max(targetDuration, endTime - startCandle.time);
+    effectiveCandleCount = Math.max(1, span / targetDuration);
+    effectiveCount = Math.max(1, span / srcDuration);
+  } else {
+    effectiveCount = count && count > 0 ? count : 1;
+    const totalDuration = effectiveCount * srcDuration;
+    effectiveCandleCount = totalDuration / targetDuration;
+    endTime = startCandle.time + totalDuration;
+  }
 
   let endCandle: Candle | undefined;
   if (endTime >= targetCandles[targetCandles.length - 1]!.time) {

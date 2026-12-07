@@ -238,7 +238,7 @@ if (CHECK_ONLY) {
     for (const f of offenders.slice(0, 40)) console.error(`  ${f}`);
     if (offenders.length > 40)
       console.error(`  ... and ${offenders.length - 40} more`);
-    console.error('\nRun: npm run strip:comments\n');
+    console.error('\nRun: pnpm run strip:comments\n');
     process.exit(1);
   }
 }

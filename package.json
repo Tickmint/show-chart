@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
@@ -12,9 +13,10 @@
     "format": "prettier --write --cache --cache-strategy content --log-level warn .",
     "verify:rules": "node verify-script/main.mjs",
     "strip:comments": "node verify-script/general/remove-comments.mjs",
-    "prepare:test-data": "node test_data/ensure-test-data.mjs",
-    "test": "npm run prepare:test-data && vitest run",
-    "verify": "npm run typecheck && npm run verify:rules && npm run strip:comments && npm run lint && npm run format && npm run test && npm run build",
+    "prepare:test-data": "node tests/fixtures/ensure-test-data.mjs",
+    "test": "pnpm run prepare:test-data && vitest run",
+    "verify:responsive": "node verify-script/responsive/check-responsive.mjs",
+    "verify": "pnpm run typecheck && pnpm run verify:rules && pnpm run strip:comments && pnpm run lint && pnpm run format && pnpm run test && pnpm run build && pnpm run verify:responsive",
     "prepare": "husky"
   },
   "lint-staged": {
@@ -28,7 +30,9 @@
     ]
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.4",
     "clsx": "^2.1.1",
+    "driver.js": "^1.14.0",
     "lightweight-charts": "^4.2.1",
     "lucide-react": "^1.16.0",
     "pako": "^2.1.0",
@@ -49,6 +53,7 @@
     "globals": "^17.14.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.2",
+    "playwright-core": "^1.65.2",
     "postcss": "^8.4.47",
     "prettier": "^3.10.1",
     "tailwindcss": "^3.4.14",

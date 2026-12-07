@@ -1,9 +1,59 @@
 import { type ForexChartData, type Candle } from '../types/chart.js';
 import { parseTimeframeDuration } from './timeframeService.js';
 
+export function formatChartPrice(
+  price: number,
+  decimals: number = 2,
+  minDecimals: number = decimals,
+): string {
+  if (!Number.isFinite(price)) {
+    return '';
+  }
+  const safeMax = Math.max(0, Math.min(20, Math.trunc(decimals)));
+  const safeMin = Math.max(0, Math.min(safeMax, Math.trunc(minDecimals)));
+  const fixed = price.toFixed(safeMax);
+  const dotIdx = fixed.indexOf('.');
+  if (dotIdx === -1) {
+    return fixed === '-0' ? '0' : fixed;
+  }
+  const intPart = fixed.slice(0, dotIdx);
+  const decPart = fixed.slice(dotIdx + 1);
+  const minPart = decPart.slice(0, safeMin);
+  const extraPart = decPart.slice(safeMin).replace(/0+$/, '');
+  const fracPart = `${minPart}${extraPart}`;
+  const result = fracPart.length > 0 ? `${intPart}.${fracPart}` : intPart;
+  return /^-0(\.0+)?$/.test(result) ? result.slice(1) : result;
+}
+
+export function detectPricePrecision(
+  candles: Candle[],
+  minDecimals: number = 0,
+  maxDecimals: number = 10,
+): number {
+  let detected = minDecimals;
+  for (const c of candles) {
+    const prices = [c.open, c.high, c.low, c.close];
+    for (const val of prices) {
+      if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+      const normalized = Number(val.toPrecision(12));
+      const fixed = normalized.toFixed(maxDecimals);
+      const dotIdx = fixed.indexOf('.');
+      if (dotIdx === -1) continue;
+      const frac = fixed.slice(dotIdx + 1).replace(/0+$/, '');
+      if (frac.length > detected) {
+        detected = frac.length;
+        if (detected >= maxDecimals) {
+          return maxDecimals;
+        }
+      }
+    }
+  }
+  return Math.max(minDecimals, Math.min(maxDecimals, detected));
+}
+
 export function formatDateTime(
   timestamp: number,
-  includeSeconds: boolean = true,
+  includeSeconds: boolean = false,
 ): string {
   if (typeof timestamp !== 'number' || isNaN(timestamp) || timestamp <= 0) {
     return '';
@@ -20,8 +70,8 @@ export function formatDateTime(
   const ss = String(date.getSeconds()).padStart(2, '0');
 
   return includeSeconds
-    ? `${y}-${m}-${d} ${hh}:${mm}:${ss}`
-    : `${y}-${m}-${d} ${hh}:${mm}`;
+    ? `${hh}:${mm}:${ss} ${y}-${m}-${d}`
+    : `${hh}:${mm} ${y}-${m}-${d}`;
 }
 
 export interface ChartTimeRange {
@@ -81,8 +131,8 @@ export function computeChartTimeRange(
     return null;
   }
 
-  const start = formatDateTime(minTime, true);
-  const end = formatDateTime(maxCloseTime, true);
+  const start = formatDateTime(minTime, false);
+  const end = formatDateTime(maxCloseTime, false);
 
   return {
     minTime,
@@ -99,6 +149,25 @@ export interface InfoEntry {
   value: string;
 }
 
+export function shouldShowTimeframeSelector(timeframeCount: number): boolean {
+  return timeframeCount > 1;
+}
+
+export function getSingleDeclaredTimeframe(
+  chartData: ForexChartData,
+): string | null {
+  if (chartData.hasExplicitTimeframe === false) {
+    return null;
+  }
+  const tfKeys = Object.keys(chartData.timeframes || {})
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (tfKeys.length !== 1) {
+    return null;
+  }
+  return tfKeys[0]!;
+}
+
 export function getStandardizedInfoEntries(
   chartData: ForexChartData,
 ): InfoEntry[] {
@@ -107,11 +176,19 @@ export function getStandardizedInfoEntries(
     chartData.timeframes,
     chartData.timeframeUnits,
   );
+  const singleTimeframe = getSingleDeclaredTimeframe(chartData);
 
   if (timeRange) {
     entries.push({
       key: 'Time Range',
       value: timeRange.range,
+    });
+  }
+
+  if (singleTimeframe) {
+    entries.push({
+      key: 'Timeframe',
+      value: singleTimeframe,
     });
   }
 
@@ -131,7 +208,8 @@ export function getStandardizedInfoEntries(
           if (
             /time\s*range/i.test(k) ||
             k.toLowerCase() === 'timezone' ||
-            k.toLowerCase() === 'gmt'
+            k.toLowerCase() === 'gmt' ||
+            (singleTimeframe && k.toLowerCase() === 'timeframe')
           ) {
             continue;
           }
@@ -149,7 +227,8 @@ export function getStandardizedInfoEntries(
         if (
           /time\s*range/i.test(k) ||
           k.toLowerCase() === 'timezone' ||
-          k.toLowerCase() === 'gmt'
+          k.toLowerCase() === 'gmt' ||
+          (singleTimeframe && k.toLowerCase() === 'timeframe')
         ) {
           continue;
         }

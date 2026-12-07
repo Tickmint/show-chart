@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
 describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
   describe('Test 1: Verification that only .json.gz files exist in test_data', () => {
     it('should confirm that test_data contains only compressed .json.gz and no raw .json files', () => {
-      const testDataDir = path.join(root, 'test_data');
+      const testDataDir = path.join(root, 'tests', 'fixtures');
       const files = fs.readdirSync(testDataDir);
 
       const jsonFiles = files.filter(
@@ -52,10 +52,10 @@ describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
   describe('Test 3: Multiple File / Folder Parser', () => {
     it('should parse multiple mock chart files and sort cases alphabetically', async () => {
       const mockGzBuffer = fs.readFileSync(
-        path.join(root, 'test_data', 'EUR_USD_test_data.json.gz'),
+        path.join(root, 'tests', 'fixtures', 'EUR_USD_test_data.json.gz'),
       );
       const mockGbpBuffer = fs.readFileSync(
-        path.join(root, 'test_data', 'GBP_USD_test_data.json.gz'),
+        path.join(root, 'tests', 'fixtures', 'GBP_USD_test_data.json.gz'),
       );
 
       const file1 = new File([mockGzBuffer], 'EUR_USD_test_data.json.gz', {
@@ -181,20 +181,52 @@ describe('Folder Input, Case Switching & Compressed Gzip Verification', () => {
       expect(groupsMap.get('Commodities & Metals')?.length).toBe(1);
     });
 
-    it('should distinguish ungrouped cases and groups with main menu headers and omit headers in sub-menu', () => {
-      const ungroupedCount = 1;
-      const groupsCount = 2;
+    it('should render Groups before ungrouped cases and omit the Single Cases header', () => {
+      const appSource = fs.readFileSync(
+        path.join(root, 'src', 'App.tsx'),
+        'utf8',
+      );
+      const dropdownStart = appSource.indexOf('{isCaseDropdownOpen && (');
+      const dropdownSection = appSource.slice(dropdownStart);
 
-      const showSingleCasesHeader = ungroupedCount > 0 && groupsCount > 0;
-      const showGroupsHeader = ungroupedCount > 0 && groupsCount > 0;
-      const showDivider = ungroupedCount > 0 && groupsCount > 0;
+      expect(dropdownSection).not.toContain('Single Cases');
+      const groupsIdx = dropdownSection.indexOf(
+        'groupedCases.groups.length > 0 && (',
+      );
+      const ungroupedIdx = dropdownSection.indexOf(
+        'groupedCases.ungrouped.length > 0 && (',
+      );
+      expect(groupsIdx).toBeGreaterThan(-1);
+      expect(ungroupedIdx).toBeGreaterThan(-1);
+      expect(groupsIdx).toBeLessThan(ungroupedIdx);
+    });
 
-      expect(showSingleCasesHeader).toBe(true);
-      expect(showGroupsHeader).toBe(true);
-      expect(showDivider).toBe(true);
+    it('should cap height with vertical scrolling on both main case menu and group submenu without clipping the flyout', () => {
+      const appSource = fs.readFileSync(
+        path.join(root, 'src', 'App.tsx'),
+        'utf8',
+      );
+      const dropdownStart = appSource.indexOf('{isCaseDropdownOpen && (');
+      const dropdownSection = appSource.slice(
+        dropdownStart,
+        appSource.indexOf(
+          '{shouldShowTimeframeSelector(availableTimeframes.length) && (',
+          dropdownStart,
+        ),
+      );
 
-      const subMenuGroupHeaderRendered = false;
-      expect(subMenuGroupHeaderRendered).toBe(false);
+      const maxHeightMatches = dropdownSection.match(
+        /max-h-\[min\(60vh,380px\)\]/g,
+      );
+      const overflowMatches = dropdownSection.match(/overflow-y-auto/g);
+
+      expect(maxHeightMatches).toHaveLength(2);
+      expect(overflowMatches).toHaveLength(2);
+
+      const scrollRefIdx = dropdownSection.indexOf('ref={caseMenuScrollRef}');
+      const submenuIdx = dropdownSection.indexOf('{activeHoveredGroup && (');
+      expect(scrollRefIdx).toBeGreaterThan(-1);
+      expect(submenuIdx).toBeGreaterThan(scrollRefIdx);
     });
   });
 });

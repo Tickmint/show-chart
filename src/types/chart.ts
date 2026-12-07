@@ -20,6 +20,7 @@ export interface CandlePoiConfig {
   subType?: string;
   description?: string;
   displayName?: string;
+  visible?: boolean;
 }
 
 export type CandleKeyLevelConfig = CandlePoiConfig;
@@ -68,9 +69,34 @@ export interface Candle {
 }
 
 export type DrawingType =
-  'line' | 'box' | 'zone' | 'poi' | 'keyLevel' | 'pibo' | 'fibonacci';
+  | 'line'
+  | 'box'
+  | 'zone'
+  | 'poi'
+  | 'keyLevel'
+  | 'pibo'
+  | 'fibonacci'
+  | 'position'
+  | 'long'
+  | 'short'
+  | 'trade';
 export type PriceOption = 'high' | 'low' | 'open' | 'close' | number;
 export type LineDirection = 'up' | 'down';
+export type PositionSide = 'long' | 'short';
+export type PositionOrderType = 'market' | 'limit' | 'stop';
+export type PositionStatus =
+  'pending' | 'open' | 'tp' | 'sl' | 'missed' | 'cancelled';
+
+export interface PositionModification {
+  time: number;
+  entryPrice?: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  toTime?: number;
+  status?: PositionStatus;
+  cancelledTime?: number;
+  note?: string;
+}
 
 export interface BaseDrawing {
   id: string;
@@ -186,7 +212,37 @@ export interface PiboDrawing extends BaseDrawing {
 
 export type FibonacciDrawing = PiboDrawing;
 
-export type Drawing = LineDrawing | ZoneDrawing | PoiDrawing | PiboDrawing;
+export interface PositionDrawing extends BaseDrawing {
+  type: 'position' | 'long' | 'short' | 'trade';
+  side: PositionSide;
+  orderType?: PositionOrderType;
+  entryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  mode?: 'infinite' | 'finite';
+  isInfinite?: boolean;
+  candleCount?: number;
+  targetCandleCount?: number;
+  profitColor?: string;
+  lossColor?: string;
+  entryLineColor?: string;
+  indicatorColor?: string;
+  showIndicator?: boolean;
+  showLabels?: boolean;
+  status?: PositionStatus;
+  filledTime?: number | string;
+  closedTime?: number | string;
+  cancelledTime?: number | string;
+  exitPrice?: number;
+  initialEntryPrice?: number;
+  initialStopLoss?: number;
+  initialTakeProfit?: number;
+  modifications?: PositionModification[];
+  label?: string;
+}
+
+export type Drawing =
+  LineDrawing | ZoneDrawing | PoiDrawing | PiboDrawing | PositionDrawing;
 
 export function isLineDrawing(drawing: Drawing): drawing is LineDrawing {
   return drawing.type === 'line';
@@ -212,12 +268,27 @@ export function isPiboDrawing(drawing: Drawing): drawing is PiboDrawing {
 
 export const isFibonacciDrawing = isPiboDrawing;
 
+export function isPositionDrawing(
+  drawing: Drawing,
+): drawing is PositionDrawing {
+  return (
+    drawing.type === 'position' ||
+    drawing.type === 'long' ||
+    drawing.type === 'short' ||
+    drawing.type === 'trade'
+  );
+}
+
+export type ElementCategoryKey =
+  'line' | 'zone' | 'poi' | 'pibo' | 'position' | 'label' | 'other';
+
 export interface ChartElement {
   id: string;
   name: string;
   displayName?: string;
   color: string;
   sourceTimeframe?: string;
+  category?: ElementCategoryKey;
   drawings: Drawing[];
   colors: string[];
 }
@@ -233,6 +304,55 @@ export interface TimeframeConversion {
 export interface TimeframeData {
   candles: Candle[];
   drawings?: Drawing[];
+}
+
+export interface DrawingPatch {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface DrawingMutations {
+  add?: Drawing[];
+  update?: DrawingPatch[];
+  hide?: string[];
+  remove?: string[];
+}
+
+export interface CandleLabelPatch {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface CandleNewsPatch {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface CandleMutationPatch {
+  time: number | string;
+  addLabels?: CandleLabelConfig[];
+  updateLabels?: CandleLabelPatch[];
+  hideLabels?: string[];
+  removeLabels?: string[];
+  addNews?: CandleNewsItem[];
+  updateNews?: CandleNewsPatch[];
+  removeNews?: string[];
+}
+
+export interface StepTimeframePatch {
+  candles?: Candle[];
+  candlesDelta?: unknown;
+  drawings?: DrawingMutations;
+  candleUpdates?: CandleMutationPatch[];
+}
+
+export interface ChartReplayStep {
+  id?: string;
+  time?: number;
+  title?: string;
+  description?: string;
+  commonDrawings?: DrawingMutations;
+  timeframes?: Record<string, StepTimeframePatch>;
 }
 
 export interface ForexChartData {
@@ -251,12 +371,15 @@ export interface ForexChartData {
     [timeframeKey: string]: TimeframeData;
   };
   defaultTimeframe?: string;
+  hasExplicitTimeframe?: boolean;
+  steps?: ChartReplayStep[];
 }
 
 export interface ChartCase {
   id: string;
   name: string;
   title?: string;
+  caseName?: string;
   group?: string;
   filename: string;
   data: ForexChartData;

@@ -57,7 +57,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['verify-script/**', 'src/utils/**', 'test_data/**', 'tests/**'],
+    files: ['verify-script/**', 'src/utils/**', 'tests/**'],
     rules: {
       'no-console': 'off',
     },
