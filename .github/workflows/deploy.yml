@@ -16,15 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
           cache: 'pnpm'
 
       - name: Install dependencies
@@ -39,8 +39,8 @@ jobs:
       - name: Sync Server-Side Secrets to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGE_DEPLOY_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SRV_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.VITE_CLOUDFLARE_ACCOUNT_ID }}
+          SRV_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.VITE_CLOUDFLARE_ACCOUNT_ID }}
           SRV_CF_API_TOKEN: ${{ secrets.VITE_CLOUDFLARE_API_TOKEN || secrets.VITE_CLOUDFLARE_R2_API_TOKEN || secrets.CLOUDFLARE_R2_API_TOKEN }}
           SRV_CF_R2_BUCKET_NAME: ${{ secrets.VITE_CLOUDFLARE_R2_BUCKET_NAME || secrets.CLOUDFLARE_R2_BUCKET_NAME || secrets.CLOUDFLARE_R2_BUCKET || 'tickmint-case-data' }}
           SRV_CF_D1_DATABASE_ID: ${{ secrets.VITE_CLOUDFLARE_D1_DATABASE_ID || secrets.CLOUDFLARE_D1_DATABASE_ID }}
@@ -50,8 +50,9 @@ jobs:
           rm -f pages-secrets.json
 
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_PAGE_DEPLOY_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.VITE_CLOUDFLARE_ACCOUNT_ID }}
+          packageManager: pnpm
           command: pages deploy dist --project-name=tickmint
