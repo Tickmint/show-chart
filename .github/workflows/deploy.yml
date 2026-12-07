@@ -50,9 +50,7 @@ jobs:
           rm -f pages-secrets.json
 
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_PAGE_DEPLOY_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.VITE_CLOUDFLARE_ACCOUNT_ID }}
-          packageManager: pnpm
-          command: pages deploy dist --project-name=tickmint
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGE_DEPLOY_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.VITE_CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm dlx wrangler pages deploy dist --project-name=tickmint
