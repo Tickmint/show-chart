@@ -296,6 +296,9 @@ importers:
       lint-staged:
         specifier: ^17.6.2
         version: 17.6.2
+      playwright-core:
+        specifier: ^1.65.2
+        version: 1.65.2
       postcss:
         specifier: ^8.4.47
         version: 8.5.33
@@ -2205,6 +2208,14 @@ packages:
       }
     engines: { node: '>= 6' }
 
+  playwright-core@1.65.2:
+    resolution:
+      {
+        integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==,
+      }
+    engines: { node: '>=20' }
+    hasBin: true
+
   postcss-import@15.1.0:
     resolution:
       {
@@ -3773,6 +3784,8 @@ snapshots:
   picomatch@4.0.7: {}
 
   pirates@4.0.7: {}
+
+  playwright-core@1.65.2: {}
 
   postcss-import@15.1.0(postcss@8.5.33):
     dependencies:

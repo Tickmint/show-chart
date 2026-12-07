@@ -258,8 +258,11 @@ export const LineItemsPopover: React.FC<LineItemsPopoverProps> = ({
       style={
         rightOffset !== undefined ? { right: `${rightOffset}px` } : undefined
       }
-      className={`absolute z-40 w-[360px] max-h-[75vh] bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl flex flex-col overflow-hidden text-xs select-none shadow-none ${
-        rightOffset !== undefined ? 'top-12' : 'top-full mt-1.5 right-0'
+      data-responsive-popover="elements"
+      className={`z-40 w-[360px] max-w-[calc(100vw-24px)] max-h-[75vh] bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl flex flex-col overflow-hidden text-xs select-none shadow-none ${
+        rightOffset !== undefined
+          ? 'absolute top-12'
+          : 'fixed top-12 right-3 lg:absolute lg:top-full lg:mt-1.5 lg:right-0'
       }`}
     >
       <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/70">

@@ -53,6 +53,47 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
   );
   const speedMenuRef = useRef<HTMLDivElement>(null);
   const barContainerRef = useRef<HTMLDivElement>(null);
+  const [viewportSize, setViewportSize] = useState<{
+    width: number;
+    height: number;
+  }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+  const [barSize, setBarSize] = useState<{ width: number; height: number }>(
+    () => ({
+      width:
+        typeof window !== 'undefined'
+          ? Math.min(340, Math.max(240, window.innerWidth - 16))
+          : 340,
+      height: 40,
+    }),
+  );
+
+  useEffect(() => {
+    const handleResize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    const el = barContainerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      setBarSize((prev) =>
+        Math.abs(prev.width - rect.width) < 1 &&
+        Math.abs(prev.height - rect.height) < 1
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    }
+  }, [viewportSize, currentStepIndex, totalSteps]);
 
   useEffect(() => {
     if (!isSpeedMenuOpen) return;
@@ -70,6 +111,9 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
 
   const caption = stepMeta?.title || stepMeta?.description;
   const activePos = dragPosition ?? position;
+  const resolvedPos = activePos
+    ? clampReplayBarPosition(activePos, barSize, viewportSize)
+    : null;
 
   const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -115,12 +159,12 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
     <div
       ref={barContainerRef}
       style={
-        activePos
-          ? { left: `${activePos.x}px`, top: `${activePos.y}px` }
+        resolvedPos
+          ? { left: `${resolvedPos.x}px`, top: `${resolvedPos.y}px` }
           : undefined
       }
       className={
-        activePos
+        resolvedPos
           ? 'fixed z-30 flex flex-col items-center gap-1.5 max-w-[calc(100vw-16px)]'
           : 'fixed bottom-[74px] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100vw-24px)]'
       }
@@ -136,7 +180,8 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
 
       <div
         id="tour-replay-bar"
-        className="inline-flex items-center h-9 px-1.5 gap-1 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-lg"
+        data-responsive-popover="replay-bar"
+        className="inline-flex items-center max-w-full h-9 px-1.5 gap-0.5 sm:gap-1 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-lg"
       >
         <button
           type="button"
@@ -150,7 +195,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
         <button
           onClick={() => onStepChange(0)}
           disabled={currentStepIndex <= 0}
-          className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+          className="hidden sm:inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
           title="First step (Home)"
           aria-label="First step"
         >
@@ -197,7 +242,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
         <button
           onClick={() => onStepChange(totalSteps)}
           disabled={currentStepIndex >= totalSteps}
-          className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+          className="hidden sm:inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
           title="Last step (End)"
           aria-label="Last step"
         >
@@ -206,7 +251,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
 
         <div className="h-4 w-px bg-slate-200 dark:bg-slate-700/80 mx-0.5" />
 
-        <div className="inline-flex items-center gap-2 px-1">
+        <div className="inline-flex items-center gap-1.5 sm:gap-2 px-0.5 sm:px-1">
           <input
             type="range"
             min={0}
@@ -215,7 +260,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
             value={currentStepIndex}
             onChange={(e) => onStepChange(Number(e.target.value))}
             aria-label="Replay progress"
-            className="w-20 sm:w-28 h-1.5 accent-sky-500 cursor-pointer"
+            className="w-12 sm:w-28 h-1.5 accent-sky-500 cursor-pointer"
           />
           <span className="min-w-[52px] text-center text-[11px] font-medium text-slate-600 dark:text-slate-300 tabular-nums select-none">
             {currentStepIndex + 1}/{totalSteps + 1}
@@ -227,7 +272,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
         <div ref={speedMenuRef} className="relative">
           <button
             onClick={() => setIsSpeedMenuOpen((prev) => !prev)}
-            className="inline-flex items-center justify-center gap-0.5 h-7 px-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors tabular-nums"
+            className="inline-flex items-center justify-center gap-0.5 h-7 px-1.5 sm:px-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors tabular-nums"
             title="Playback speed"
             aria-label="Playback speed"
           >

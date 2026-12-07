@@ -54,10 +54,13 @@ export const InfoPopover: React.FC<InfoPopoverProps> = ({
       style={
         rightOffset !== undefined ? { right: `${rightOffset}px` } : undefined
       }
-      className={`absolute z-40 w-[420px] max-h-[75vh] overflow-y-auto bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl p-1.5 text-xs select-none shadow-none ${
-        rightOffset !== undefined ? 'top-12' : 'top-full mt-1.5 right-0'
+      className={`z-40 w-[420px] max-w-[calc(100vw-24px)] max-h-[75vh] overflow-y-auto bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl p-1.5 text-xs select-none shadow-none ${
+        rightOffset !== undefined
+          ? 'absolute top-12'
+          : 'fixed top-12 right-3 lg:absolute lg:top-full lg:mt-1.5 lg:right-0'
       }`}
       data-testid="info-popover"
+      data-responsive-popover="info"
     >
       <div className="rounded-lg border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/30 divide-y divide-slate-100 dark:divide-slate-800/60 overflow-hidden">
         {infoEntries.map((entry, idx) => (

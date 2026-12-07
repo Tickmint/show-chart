@@ -1051,13 +1051,6 @@ export function buildReplaySteps(
   };
 
   let prevCutoff = baseLen;
-  let prevLastPrimary = aggregateChunk(
-    allM1.slice(
-      Math.floor((baseLen - 1) / primaryGroup) * primaryGroup,
-      baseLen,
-    ),
-    decimals,
-  );
 
   const steps: GeneratedReplayStep[] = [];
   for (let idx = 0; idx < cutoffs.length; idx++) {
@@ -1075,7 +1068,6 @@ export function buildReplaySteps(
     const primaryPatch = patchesByTf[primaryTf]!;
     const latestPrimary =
       primaryPatch.candles[primaryPatch.candles.length - 1]!;
-    const prevPrimary = prevLastPrimary;
 
     const stepObj: GeneratedReplayStep = {
       id: `step-${stepIdx}`,
@@ -1163,23 +1155,6 @@ export function buildReplaySteps(
             text: 'Key Level Ended',
           },
         ],
-        add: [
-          {
-            id: `${primaryPrefix}-${pairSlug}-replay-line-3`,
-            type: 'line',
-            direction: 'up',
-            color: '#10b981',
-            element: 'Replay Impulse Line',
-            displayName: 'Replay Impulse Line',
-            sourceTimeframe: primaryTf,
-            fromTime: prevPrimary.time,
-            toTime: latestPrimary.time,
-            fromPrice: 'low',
-            toPrice: 'high',
-            lineWidth: 2,
-            visible: true,
-          },
-        ],
       };
     } else if (stepIdx === stepCount) {
       stepObj.title = 'Final Target & News';
@@ -1256,27 +1231,6 @@ export function buildReplaySteps(
           ],
         },
       ];
-    } else if (stepIdx === 5) {
-      stepObj.title = 'Break of Structure (BOS)';
-      primaryPatch.drawings = {
-        add: [
-          {
-            id: `${primaryPrefix}-${pairSlug}-replay-line-${stepIdx}`,
-            type: 'line',
-            direction: 'up',
-            color: '#0ea5e9',
-            element: 'Replay Structure Line',
-            displayName: 'Replay Structure Line',
-            sourceTimeframe: primaryTf,
-            fromTime: prevPrimary.time,
-            toTime: latestPrimary.time,
-            fromPrice: 'low',
-            toPrice: 'high',
-            lineWidth: 2,
-            visible: true,
-          },
-        ],
-      };
     } else if (stepIdx === 8 && activePoiId) {
       stepObj.title = 'POI Mitigated';
       primaryPatch.drawings = {
@@ -1306,36 +1260,10 @@ export function buildReplaySteps(
           ],
         },
       ];
-    } else if (stepIdx === 14) {
-      stepObj.title = 'Order Block Zone';
-      const zoneLow = roundTo(latestPrimary.low, decimals);
-      const zoneHigh = roundTo(latestPrimary.high + volatility * 0.5, decimals);
-      primaryPatch.drawings = {
-        add: [
-          {
-            id: `${primaryPrefix}-${pairSlug}-replay-zone-${stepIdx}`,
-            type: 'zone',
-            color: '#f59e0b',
-            fillColor: 'rgba(245, 158, 11, 0.16)',
-            borderColor: '#f59e0b',
-            element: 'Replay Order Block',
-            displayName: 'Replay Order Block',
-            sourceTimeframe: primaryTf,
-            fromTime: latestPrimary.time,
-            toTime: latestPrimary.time + primaryUnit * 4,
-            topPrice: zoneHigh,
-            bottomPrice: zoneLow,
-            label: 'OB Zone',
-            showLabel: true,
-            visible: true,
-          },
-        ],
-      };
     }
 
     steps.push(stepObj);
     prevCutoff = cutoff;
-    prevLastPrimary = latestPrimary;
   }
 
   const allPrimaryFull = aggregateCandles(allM1, primaryGroup, decimals);
@@ -2813,9 +2741,7 @@ export function saveTestDataset(
   if (fs.existsSync(jsonPath)) {
     try {
       fs.unlinkSync(jsonPath);
-    } catch {
-      // ignore cleanup error
-    }
+    } catch {}
   }
 
   const jsonBytes = Buffer.from(JSON.stringify(data), 'utf8');
@@ -2866,9 +2792,7 @@ export function main(): void {
       if (f.endsWith('.json') && !f.endsWith('.json.gz')) {
         try {
           fs.unlinkSync(path.join(rootDir, f));
-        } catch {
-          // ignore cleanup error
-        }
+        } catch {}
       }
     }
   }

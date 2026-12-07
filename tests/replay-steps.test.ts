@@ -470,6 +470,16 @@ describe('Step-based Chart Replay', () => {
     expect(replayBarSource).toContain('Pause');
     expect(replayBarSource).toContain('Play');
   });
+
+  it('does not generate spammed Replay Impulse Line, Replay Structure Line, or Replay Order Block drawings', () => {
+    const genSource = fs.readFileSync(
+      path.join(root, 'tests', 'fixtures', 'generate_test_data.ts'),
+      'utf8',
+    );
+    expect(genSource).not.toContain('Replay Impulse Line');
+    expect(genSource).not.toContain('Replay Structure Line');
+    expect(genSource).not.toContain('Replay Order Block');
+  });
 });
 
 describe('ReplayBar persistence & drag clamping', () => {

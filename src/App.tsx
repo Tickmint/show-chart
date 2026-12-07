@@ -22,6 +22,7 @@ import {
   Play,
   Pause,
   HelpCircle,
+  MoreHorizontal,
 } from 'lucide-react';
 import {
   type ForexChartData,
@@ -134,6 +135,8 @@ export const App: React.FC = () => {
 
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
   const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
   const [isNewsVisible] = useState<boolean>(true);
   const [hoveredDrawingId, setHoveredDrawingId] = useState<string | null>(null);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
@@ -220,6 +223,29 @@ export const App: React.FC = () => {
       speed: playbackSpeed,
     });
   }, [isReplayBarOpen, replayBarPosition, playbackSpeed]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        mobileMenuRef.current &&
+        !mobileMenuRef.current.contains(e.target as Node)
+      ) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMobileMenuOpen]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -869,136 +895,184 @@ export const App: React.FC = () => {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 select-none">
-      <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
-        {shouldShowCaseSelector(cases.length) && (
-          <div
-            id="tour-case-selector"
-            ref={caseDropdownContainerRef}
-            className="relative inline-block"
-            onMouseEnter={handleCaseMouseEnter}
-            onMouseLeave={handleCaseMouseLeave}
-          >
-            <div className="inline-flex items-center h-8 bg-white/95 dark:bg-slate-900/95 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSwitchCase(currentCaseIndex - 1);
-                }}
-                className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-                title="Previous case (Ctrl + ←)"
-                aria-label="Previous case"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <div
-                className="h-6 px-2 inline-flex items-center justify-center gap-1.5 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer select-none transition-colors"
-                onClick={() => setIsCaseDropdownOpen((prev) => !prev)}
-                title="Hover or click to select case"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                <span className="inline-flex items-center justify-center h-[18px] px-1.5 rounded-full text-[10px] font-medium leading-none bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60 shrink-0">
-                  Case {currentCaseIndex + 1}/{cases.length}
-                </span>
-                <span
-                  className="font-semibold text-slate-800 dark:text-slate-100 leading-normal truncate max-w-[200px] sm:max-w-[280px] py-0.5"
-                  title={activeCase?.title || activeCase?.name || 'Case'}
+      <div
+        className="pointer-events-none absolute top-3 left-3 z-30 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2"
+        style={{
+          right: `min(${Math.max(76, priceScaleWidth) + 12}px, calc(100vw - 24px))`,
+        }}
+      >
+        <div className="pointer-events-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1 max-w-full">
+          {shouldShowCaseSelector(cases.length) && (
+            <div
+              id="tour-case-selector"
+              ref={caseDropdownContainerRef}
+              className="relative inline-block w-full sm:w-auto sm:max-w-[260px] lg:max-w-[340px] max-w-full min-w-0"
+              onMouseEnter={handleCaseMouseEnter}
+              onMouseLeave={handleCaseMouseLeave}
+            >
+              <div className="inline-flex items-center w-full sm:w-auto max-w-full min-w-0 h-8 bg-white/95 dark:bg-slate-900/95 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSwitchCase(currentCaseIndex - 1);
+                  }}
+                  className="inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                  title="Previous case (Ctrl + ←)"
+                  aria-label="Previous case"
                 >
-                  {activeCase?.title || activeCase?.name || 'Case'}
-                </span>
-              </div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSwitchCase(currentCaseIndex + 1);
-                }}
-                className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-                title="Next case (Ctrl + →)"
-                aria-label="Next case"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {isCaseDropdownOpen && (
-              <div
-                className="absolute left-0 top-full mt-1.5 z-50 w-full bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md text-xs before:absolute before:-top-2 before:left-0 before:w-full before:h-2 before:content-['']"
-                onMouseEnter={handleCaseMouseEnter}
-                onMouseLeave={handleCaseMouseLeave}
-              >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
                 <div
-                  ref={caseMenuScrollRef}
-                  className="max-h-[min(60vh,380px)] overflow-y-auto"
-                  onScroll={() => setHoveredGroup(null)}
+                  className="h-6 px-2 min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer select-none transition-colors"
+                  onClick={() => setIsCaseDropdownOpen((prev) => !prev)}
+                  title="Hover or click to select case"
                 >
-                  {groupedCases.groups.length > 0 && (
-                    <div>
-                      {groupedCases.ungrouped.length > 0 && (
-                        <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                          Groups
-                        </div>
-                      )}
-                      <div className="space-y-0.5">
-                        {groupedCases.groups.map((group) => {
-                          const isGroupHovered = hoveredGroup === group.name;
+                  <FolderOpen className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <span className="inline-flex items-center justify-center h-[18px] px-1.5 rounded-full text-[10px] font-medium leading-none bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60 shrink-0">
+                    <span className="hidden sm:inline">Case&nbsp;</span>
+                    {currentCaseIndex + 1}/{cases.length}
+                  </span>
+                  <span
+                    className="font-semibold text-slate-800 dark:text-slate-100 leading-normal truncate min-w-0 max-w-none sm:max-w-[130px] lg:max-w-[200px] py-0.5"
+                    title={activeCase?.title || activeCase?.name || 'Case'}
+                  >
+                    {activeCase?.title || activeCase?.name || 'Case'}
+                  </span>
+                </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSwitchCase(currentCaseIndex + 1);
+                  }}
+                  className="inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                  title="Next case (Ctrl + →)"
+                  aria-label="Next case"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
 
-                          return (
-                            <div
-                              key={group.name}
-                              className="relative"
-                              onMouseEnter={(e) => {
-                                setHoveredGroup(group.name);
-                                const scrollTop =
-                                  caseMenuScrollRef.current?.scrollTop ?? 0;
-                                setHoveredGroupTop(
-                                  Math.max(
-                                    0,
-                                    e.currentTarget.offsetTop - scrollTop,
-                                  ),
-                                );
-                              }}
-                            >
+              {isCaseDropdownOpen && (
+                <div
+                  className="absolute left-0 top-full mt-1.5 z-50 w-full bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md text-xs before:absolute before:-top-2 before:left-0 before:w-full before:h-2 before:content-['']"
+                  onMouseEnter={handleCaseMouseEnter}
+                  onMouseLeave={handleCaseMouseLeave}
+                >
+                  <div
+                    ref={caseMenuScrollRef}
+                    className="max-h-[min(60vh,380px)] overflow-y-auto"
+                    onScroll={() => setHoveredGroup(null)}
+                  >
+                    {groupedCases.groups.length > 0 && (
+                      <div>
+                        {groupedCases.ungrouped.length > 0 && (
+                          <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                            Groups
+                          </div>
+                        )}
+                        <div className="space-y-0.5">
+                          {groupedCases.groups.map((group) => {
+                            const isGroupHovered = hoveredGroup === group.name;
+
+                            return (
                               <div
-                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors cursor-pointer select-none ${
-                                  isGroupHovered
-                                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                }`}
+                                key={group.name}
+                                className="relative"
+                                onMouseEnter={(e) => {
+                                  setHoveredGroup(group.name);
+                                  const scrollTop =
+                                    caseMenuScrollRef.current?.scrollTop ?? 0;
+                                  setHoveredGroupTop(
+                                    Math.max(
+                                      0,
+                                      e.currentTarget.offsetTop - scrollTop,
+                                    ),
+                                  );
+                                }}
                               >
-                                <div className="flex items-center gap-2 min-w-0 flex-1">
-                                  <Folder className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                                  <span className="font-medium truncate">
-                                    {group.name}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60">
-                                    {group.items.length}
-                                  </span>
-                                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                                <div
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors cursor-pointer select-none ${
+                                    isGroupHovered
+                                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
+                                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <Folder className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                                    <span className="font-medium truncate">
+                                      {group.name}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60">
+                                      {group.items.length}
+                                    </span>
+                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  )}
-
-                  {groupedCases.groups.length > 0 &&
-                    groupedCases.ungrouped.length > 0 && (
-                      <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
                     )}
 
-                  {groupedCases.ungrouped.length > 0 && (
-                    <div>
-                      <div className="space-y-0.5">
-                        {groupedCases.ungrouped.map(
+                    {groupedCases.groups.length > 0 &&
+                      groupedCases.ungrouped.length > 0 && (
+                        <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+                      )}
+
+                    {groupedCases.ungrouped.length > 0 && (
+                      <div>
+                        <div className="space-y-0.5">
+                          {groupedCases.ungrouped.map(
+                            ({ caseItem, originalIndex }) => {
+                              const isActive =
+                                originalIndex === currentCaseIndex;
+                              return (
+                                <button
+                                  key={caseItem.id}
+                                  onMouseEnter={() => setHoveredGroup(null)}
+                                  onClick={() => {
+                                    handleSwitchCase(originalIndex);
+                                    setIsCaseDropdownOpen(false);
+                                    setHoveredGroup(null);
+                                  }}
+                                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  title={caseItem.title || caseItem.name}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="font-medium truncate">
+                                      {caseItem.title || caseItem.name}
+                                    </span>
+                                  </div>
+                                  {isActive && (
+                                    <Check className="w-4 h-4 text-sky-500 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            },
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeHoveredGroup && (
+                    <div
+                      className="absolute left-full ml-1.5 z-50 min-w-[260px] max-w-[340px] bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md text-xs before:absolute before:-left-2 before:top-0 before:w-2.5 before:h-full before:content-['']"
+                      style={{ top: `${hoveredGroupTop}px` }}
+                      onMouseEnter={() =>
+                        setHoveredGroup(activeHoveredGroup.name)
+                      }
+                    >
+                      <div className="max-h-[min(60vh,380px)] overflow-y-auto space-y-0.5">
+                        {activeHoveredGroup.items.map(
                           ({ caseItem, originalIndex }) => {
                             const isActive = originalIndex === currentCaseIndex;
                             return (
                               <button
                                 key={caseItem.id}
-                                onMouseEnter={() => setHoveredGroup(null)}
                                 onClick={() => {
                                   handleSwitchCase(originalIndex);
                                   setIsCaseDropdownOpen(false);
@@ -1023,207 +1097,326 @@ export const App: React.FC = () => {
                     </div>
                   )}
                 </div>
+              )}
+            </div>
+          )}
 
-                {activeHoveredGroup && (
-                  <div
-                    className="absolute left-full ml-1.5 z-50 min-w-[260px] max-w-[340px] bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md text-xs before:absolute before:-left-2 before:top-0 before:w-2.5 before:h-full before:content-['']"
-                    style={{ top: `${hoveredGroupTop}px` }}
-                    onMouseEnter={() =>
-                      setHoveredGroup(activeHoveredGroup.name)
-                    }
-                  >
-                    <div className="max-h-[min(60vh,380px)] overflow-y-auto space-y-0.5">
-                      {activeHoveredGroup.items.map(
-                        ({ caseItem, originalIndex }) => {
-                          const isActive = originalIndex === currentCaseIndex;
-                          return (
-                            <button
-                              key={caseItem.id}
-                              onClick={() => {
-                                handleSwitchCase(originalIndex);
-                                setIsCaseDropdownOpen(false);
-                                setHoveredGroup(null);
-                              }}
-                              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                              title={caseItem.title || caseItem.name}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <span className="font-medium truncate">
-                                  {caseItem.title || caseItem.name}
-                                </span>
-                              </div>
-                              {isActive && (
-                                <Check className="w-4 h-4 text-sky-500 shrink-0" />
-                              )}
-                            </button>
-                          );
-                        },
-                      )}
-                    </div>
+          {shouldShowTimeframeSelector(availableTimeframes.length) && (
+            <div
+              id="tour-timeframe-selector"
+              className="hidden sm:inline-flex shrink-0 items-center h-8 bg-white/90 dark:bg-slate-900/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm"
+            >
+              {availableTimeframes.map((tf) => (
+                <button
+                  key={tf}
+                  onClick={() => setCurrentTimeframe(tf)}
+                  className={`h-6 px-2.5 inline-flex items-center justify-center text-xs font-semibold leading-none rounded-md cursor-pointer transition-colors ${
+                    currentTimeframe === tf
+                      ? 'bg-sky-500 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {hasSteps && (
+            <button
+              id="btn-replay-toggle"
+              onClick={() => setIsReplayBarOpen((prev) => !prev)}
+              className={`hidden sm:inline-flex shrink-0 items-center justify-center h-8 gap-1.5 px-2.5 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+                isReplayBarOpen
+                  ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border-sky-500/50'
+                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title={
+                isReplayBarOpen ? 'Hide replay bar' : 'Show replay bar (Space)'
+              }
+              aria-label="Toggle replay bar"
+            >
+              {isPlaying ? (
+                <Pause className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+              ) : (
+                <Play className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 fill-current shrink-0" />
+              )}
+              <span className="tabular-nums leading-none">
+                {currentStepIndex + 1}/{totalSteps + 1}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="pointer-events-auto relative flex flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0">
+          {hasCandles && (
+            <button
+              id="btn-chart-info"
+              onClick={() => setIsInfoOpen((prev) => !prev)}
+              onMouseEnter={handleInfoMouseEnter}
+              onMouseLeave={handleInfoMouseLeave}
+              className={`hidden lg:inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+                isInfoOpen
+                  ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
+                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="Show Chart Information & Time Range"
+              aria-label="Chart Info"
+            >
+              <Info className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+              <span className="leading-none">Info</span>
+            </button>
+          )}
+
+          {hasCandles && (
+            <button
+              id="btn-show-hide-item"
+              onClick={() => setIsPopoverOpen((prev) => !prev)}
+              onMouseEnter={handleElementsMouseEnter}
+              onMouseLeave={handleElementsMouseLeave}
+              className={`hidden md:inline-flex items-center justify-center h-8 gap-1.5 lg:gap-2 px-2.5 lg:px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
+                isPopoverOpen
+                  ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
+                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="Show / Hide active elements in this timeframe"
+              aria-label="Show or hide elements"
+            >
+              {visibleElementsCount > 0 ? (
+                <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              )}
+              <span className="hidden lg:inline leading-none">Elements</span>
+              <span
+                className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none ${
+                  isPopoverOpen
+                    ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
+                }`}
+              >
+                {visibleElementsCount}/{activeElements.length}
+              </span>
+            </button>
+          )}
+
+          <button
+            id="btn-toggle-theme"
+            onClick={handleToggleTheme}
+            className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg font-medium border text-xs backdrop-blur-md cursor-pointer transition-colors bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800"
+            title={
+              theme === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'
+            }
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4 text-amber-400" />
+            ) : (
+              <Moon className="w-4 h-4 text-slate-700" />
+            )}
+          </button>
+
+          {hasCandles && (
+            <button
+              id="btn-start-tour"
+              onClick={handleStartTour}
+              className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg font-medium border text-xs backdrop-blur-md cursor-pointer transition-colors bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Guided Tour & Help"
+              aria-label="Start guided tour"
+            >
+              <HelpCircle className="w-4 h-4 text-sky-500 dark:text-sky-400" />
+            </button>
+          )}
+
+          <div ref={mobileMenuRef} className="relative lg:hidden">
+            <button
+              id="btn-mobile-toolbar-menu"
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg font-medium border text-xs backdrop-blur-md cursor-pointer transition-colors ${
+                isMobileMenuOpen
+                  ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border-sky-500/50'
+                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="Chart tools menu"
+              aria-label="Chart tools menu"
+              aria-expanded={isMobileMenuOpen}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            {isMobileMenuOpen && (
+              <div
+                data-responsive-popover="overflow-menu"
+                className="fixed top-12 right-3 z-50 w-[min(264px,calc(100vw-24px))] rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 p-2 shadow-lg backdrop-blur-md space-y-1 text-xs"
+              >
+                {shouldShowTimeframeSelector(availableTimeframes.length) && (
+                  <div className="sm:hidden flex items-center gap-1 bg-slate-100/80 dark:bg-slate-800/80 p-1 rounded-lg mb-1">
+                    {availableTimeframes.map((tf) => (
+                      <button
+                        key={tf}
+                        onClick={() => {
+                          setCurrentTimeframe(tf);
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`flex-1 min-w-[44px] h-7 px-2 inline-flex items-center justify-center text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          currentTimeframe === tf
+                            ? 'bg-sky-500 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/70'
+                        }`}
+                      >
+                        {tf}
+                      </button>
+                    ))}
                   </div>
+                )}
+
+                {hasSteps && (
+                  <button
+                    data-mobile-menu-action="replay"
+                    onClick={() => {
+                      setIsReplayBarOpen((prev) => !prev);
+                      setIsMobileMenuOpen(false);
+                    }}
+                    className={`sm:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      isReplayBarOpen
+                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5 leading-none">
+                      <span className="w-4 h-4 inline-flex items-center justify-center shrink-0">
+                        {isPlaying ? (
+                          <Pause className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 fill-current" />
+                        )}
+                      </span>
+                      <span>Replay</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium tabular-nums leading-none ${
+                        isReplayBarOpen
+                          ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200 border border-sky-500/30'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
+                      }`}
+                    >
+                      {currentStepIndex + 1}/{totalSteps + 1}
+                    </span>
+                  </button>
+                )}
+
+                {hasCandles && (
+                  <button
+                    data-mobile-menu-action="elements"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      setIsPopoverOpen((prev) => !prev);
+                    }}
+                    className="md:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2.5 leading-none">
+                      <span className="w-4 h-4 inline-flex items-center justify-center shrink-0">
+                        {visibleElementsCount > 0 ? (
+                          <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                      </span>
+                      <span>Elements</span>
+                    </span>
+                    <span className="inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80">
+                      {visibleElementsCount}/{activeElements.length}
+                    </span>
+                  </button>
+                )}
+
+                {hasCandles && (
+                  <button
+                    data-mobile-menu-action="info"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      setIsInfoOpen((prev) => !prev);
+                    }}
+                    className="lg:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2.5 leading-none">
+                      <span className="w-4 h-4 inline-flex items-center justify-center shrink-0">
+                        <Info className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                      </span>
+                      <span>Info</span>
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  onClick={() => {
+                    handleToggleTheme();
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="lg:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2.5 leading-none">
+                    <span className="w-4 h-4 inline-flex items-center justify-center shrink-0">
+                      {theme === 'dark' ? (
+                        <Sun className="w-3.5 h-3.5 text-amber-400" />
+                      ) : (
+                        <Moon className="w-3.5 h-3.5 text-slate-700" />
+                      )}
+                    </span>
+                    <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+                  </span>
+                </button>
+
+                {hasCandles && (
+                  <button
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      handleStartTour();
+                    }}
+                    className="lg:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2.5 leading-none">
+                      <span className="w-4 h-4 inline-flex items-center justify-center shrink-0">
+                        <HelpCircle className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                      </span>
+                      <span>Guided Tour</span>
+                    </span>
+                  </button>
                 )}
               </div>
             )}
           </div>
-        )}
 
-        {shouldShowTimeframeSelector(availableTimeframes.length) && (
-          <div
-            id="tour-timeframe-selector"
-            className="inline-flex items-center h-8 bg-white/90 dark:bg-slate-900/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700/80 backdrop-blur-md shadow-sm"
-          >
-            {availableTimeframes.map((tf) => (
-              <button
-                key={tf}
-                onClick={() => setCurrentTimeframe(tf)}
-                className={`h-6 px-2.5 inline-flex items-center justify-center text-xs font-semibold leading-none rounded-md cursor-pointer transition-colors ${
-                  currentTimeframe === tf
-                    ? 'bg-sky-500 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {hasSteps && (
-          <button
-            id="btn-replay-toggle"
-            onClick={() => setIsReplayBarOpen((prev) => !prev)}
-            className={`inline-flex items-center justify-center h-8 gap-1.5 px-2.5 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
-              isReplayBarOpen
-                ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border-sky-500/50'
-                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-            title={
-              isReplayBarOpen ? 'Hide replay bar' : 'Show replay bar (Space)'
-            }
-            aria-label="Toggle replay bar"
-          >
-            {isPlaying ? (
-              <Pause className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
-            ) : (
-              <Play className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 fill-current shrink-0" />
-            )}
-            <span className="tabular-nums leading-none">
-              {currentStepIndex + 1}/{totalSteps + 1}
-            </span>
-          </button>
-        )}
-      </div>
-
-      <div
-        className="absolute top-3 z-30 flex items-center gap-2"
-        style={{ right: `${Math.max(76, priceScaleWidth) + 12}px` }}
-      >
-        {hasCandles && (
-          <button
-            id="btn-chart-info"
-            onClick={() => setIsInfoOpen((prev) => !prev)}
-            onMouseEnter={handleInfoMouseEnter}
-            onMouseLeave={handleInfoMouseLeave}
-            className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
-              isInfoOpen
-                ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
-                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-            title="Show Chart Information & Time Range"
-          >
-            <Info className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
-            <span className="leading-none">Info</span>
-          </button>
-        )}
-
-        {hasCandles && (
-          <button
-            id="btn-show-hide-item"
-            onClick={() => setIsPopoverOpen((prev) => !prev)}
-            onMouseEnter={handleElementsMouseEnter}
-            onMouseLeave={handleElementsMouseLeave}
-            className={`inline-flex items-center justify-center h-8 gap-2 px-3 rounded-lg font-medium border text-xs leading-none backdrop-blur-md cursor-pointer transition-colors ${
-              isPopoverOpen
-                ? 'bg-sky-500/25 text-sky-600 dark:text-sky-300 border-sky-500/60'
-                : 'bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-            title="Show / Hide active elements in this timeframe"
-          >
-            {visibleElementsCount > 0 ? (
-              <Eye className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
-            ) : (
-              <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            )}
-            <span className="leading-none">Elements</span>
-            <span
-              className={`inline-flex items-center justify-center h-5 min-w-5 px-2 rounded-full text-[11px] font-medium leading-none ${
-                isPopoverOpen
-                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
-              }`}
-            >
-              {visibleElementsCount}/{activeElements.length}
-            </span>
-          </button>
-        )}
-
-        <button
-          id="btn-toggle-theme"
-          onClick={handleToggleTheme}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-lg font-medium border text-xs backdrop-blur-md cursor-pointer transition-colors bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800"
-          title={
-            theme === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'
-          }
-          aria-label="Toggle theme"
-        >
-          {theme === 'dark' ? (
-            <Sun className="w-4 h-4 text-amber-400" />
-          ) : (
-            <Moon className="w-4 h-4 text-slate-700" />
+          {isInfoOpen && hasCandles && (
+            <Suspense fallback={null}>
+              <InfoPopover
+                isOpen={isInfoOpen}
+                onClose={() => setIsInfoOpen(false)}
+                chartData={chartData}
+                onMouseEnter={handleInfoMouseEnter}
+                onMouseLeave={handleInfoMouseLeave}
+              />
+            </Suspense>
           )}
-        </button>
 
-        {hasCandles && (
-          <button
-            id="btn-start-tour"
-            onClick={handleStartTour}
-            className="inline-flex items-center justify-center w-8 h-8 rounded-lg font-medium border text-xs backdrop-blur-md cursor-pointer transition-colors bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800"
-            title="Guided Tour & Help"
-            aria-label="Start guided tour"
-          >
-            <HelpCircle className="w-4 h-4 text-sky-500 dark:text-sky-400" />
-          </button>
-        )}
-
-        {isInfoOpen && hasCandles && (
-          <Suspense fallback={null}>
-            <InfoPopover
-              isOpen={isInfoOpen}
-              onClose={() => setIsInfoOpen(false)}
-              chartData={chartData}
-              onMouseEnter={handleInfoMouseEnter}
-              onMouseLeave={handleInfoMouseLeave}
-            />
-          </Suspense>
-        )}
-
-        {isPopoverOpen && hasCandles && (
-          <Suspense fallback={null}>
-            <LineItemsPopover
-              isOpen={isPopoverOpen}
-              onClose={() => setIsPopoverOpen(false)}
-              elements={activeElements}
-              elementVisibility={elementVisibility}
-              onToggleElementVisibility={handleToggleElementVisibility}
-              onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
-              onSetElementsVisibility={handleSetElementsVisibility}
-              hoveredElementId={hoveredElementId}
-              onHoverElement={setHoveredElementId}
-              onMouseEnter={handleElementsMouseEnter}
-              onMouseLeave={handleElementsMouseLeave}
-            />
-          </Suspense>
-        )}
+          {isPopoverOpen && hasCandles && (
+            <Suspense fallback={null}>
+              <LineItemsPopover
+                isOpen={isPopoverOpen}
+                onClose={() => setIsPopoverOpen(false)}
+                elements={activeElements}
+                elementVisibility={elementVisibility}
+                onToggleElementVisibility={handleToggleElementVisibility}
+                onToggleTimeframeVisibility={handleToggleTimeframeVisibility}
+                onSetElementsVisibility={handleSetElementsVisibility}
+                hoveredElementId={hoveredElementId}
+                onHoverElement={setHoveredElementId}
+                onMouseEnter={handleElementsMouseEnter}
+                onMouseLeave={handleElementsMouseLeave}
+              />
+            </Suspense>
+          )}
+        </div>
       </div>
 
       <main id="tour-chart-area" className="w-full h-full relative">
