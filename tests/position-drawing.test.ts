@@ -1293,5 +1293,575 @@ describe('Long/Short Position Drawing (SL/TP, Order Type Inference, OHLC Lifecyc
       expect(positions.some((p) => p.visible === false)).toBe(true);
       expect(positions.some((p) => p.visible !== false)).toBe(true);
     });
+
+    it('EUR_USD_test_data.json.gz includes partial-close step mutations (partial-half and partial-third)', () => {
+      const gzPath = path.join(
+        root,
+        'tests',
+        'fixtures',
+        'EUR_USD_test_data.json.gz',
+      );
+      const raw = JSON.parse(
+        pako.ungzip(fs.readFileSync(gzPath), { to: 'string' }),
+      );
+      const chart = standardizeChartData(raw);
+      const updates = (chart.steps ?? []).flatMap((step) =>
+        Object.values(step.timeframes ?? {}).flatMap(
+          (tf) => tf.drawings?.update ?? [],
+        ),
+      );
+      const partialUpdates = updates.filter(
+        (u) => typeof u.partialClosePercent === 'number',
+      );
+      expect(partialUpdates.length).toBeGreaterThanOrEqual(2);
+      expect(
+        partialUpdates.some(
+          (u) =>
+            String(u.id).includes('partial-half') &&
+            u.partialClosePercent === 50,
+        ),
+      ).toBe(true);
+      expect(
+        partialUpdates.some(
+          (u) =>
+            String(u.id).includes('partial-third') &&
+            u.partialClosePercent === 33.3,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  describe('Partial Close (Scale-Out) at End of Step', () => {
+    it('normalizes partialCloses and modifications[].partialClosePercent', () => {
+      const normalized = normalizeDrawings(
+        [
+          {
+            id: 'pos-norm-partial',
+            type: 'position',
+            side: 'long',
+            fromTime: 1000,
+            toTime: 2200,
+            entryPrice: 1.082,
+            stopLoss: 1.0805,
+            takeProfit: 1.085,
+            partialCloses: [
+              { time: 1300, percent: 50, price: 1.0832, note: 'Half off' },
+            ],
+            modifications: [
+              {
+                time: 1600,
+                stopLoss: 1.082,
+                partialClosePercent: 25,
+                partialClosePrice: 1.0835,
+              },
+            ],
+          },
+        ],
+        'M5',
+      );
+
+      expect(normalized).toHaveLength(1);
+      const pos = normalized[0] as PositionDrawing;
+      expect(pos.partialCloses).toEqual([
+        { time: 1300, percent: 50, price: 1.0832, note: 'Half off' },
+      ]);
+      expect(pos.modifications?.[0]?.partialClosePercent).toBe(25);
+      expect(pos.modifications?.[0]?.partialClosePrice).toBe(1.0835);
+    });
+
+    it('resolveChartDataAtStep applies partialClosePercent at end of step alongside breakeven SL', () => {
+      const baseData: ForexChartData = {
+        symbol: 'EUR/USD',
+        defaultTimeframe: 'M5',
+        timeframes: {
+          M5: {
+            candles: [baseCandles[0]!],
+            drawings: [
+              {
+                id: 'pos-step-cut',
+                type: 'position',
+                side: 'long',
+                color: '#22c55e',
+                fromTime: 1000,
+                toTime: 2200,
+                entryPrice: 1.082,
+                stopLoss: 1.0805,
+                takeProfit: 1.0865,
+              },
+            ],
+          },
+        },
+        steps: [
+          {
+            time: 1300,
+            timeframes: {
+              M5: {
+                candles: [baseCandles[1]!],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pos-step-cut',
+                      partialClosePercent: 50,
+                      stopLoss: 1.082,
+                      note: 'Cut 50% & BE',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          {
+            time: 1600,
+            timeframes: {
+              M5: {
+                candles: [baseCandles[2]!],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pos-step-cut',
+                      partialClosePercent: 33.3,
+                      note: 'Cut 1/3',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      };
+
+      const resolved = resolveChartDataAtStep(baseData, 2);
+      const pos = resolved.timeframes.M5?.drawings?.[0] as PositionDrawing;
+      expect(pos.stopLoss).toBe(1.082);
+      expect(pos.initialStopLoss).toBe(1.0805);
+      expect(pos.partialCloses).toEqual([
+        { time: 1300, percent: 50, note: 'Cut 50% & BE' },
+        { time: 1600, percent: 33.3, note: 'Cut 1/3' },
+      ]);
+    });
+
+    it('evaluates 50% partial close with breakeven SL move using initial risk for weighted PnL', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-eval-half',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        initialStopLoss: 1.0805,
+        stopLoss: 1.0805,
+        takeProfit: 1.0865,
+        partialCloses: [{ time: 1300, percent: 50 }],
+        modifications: [{ time: 1600, stopLoss: 1.082 }],
+      };
+
+      const res = evaluatePositionState(pos, baseCandles);
+      expect(res).not.toBeNull();
+      expect(res?.closedPercent).toBe(50);
+      expect(res?.remainingPercent).toBe(50);
+      expect(res?.partialCloses).toHaveLength(1);
+      expect(res?.partialCloses[0]?.price).toBe(1.0832);
+      expect(res?.status).toBe('sl');
+      expect(res?.pnlRatio).toBeCloseTo(0.4, 2);
+      expect(res?.isInProfit).toBe(true);
+    });
+
+    it('evaluates two 33.3% partial closes leaving 33.4% remaining', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-eval-thirds',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.085,
+        partialCloses: [
+          { time: 1300, percent: 33.3 },
+          { time: 1600, percent: 33.3 },
+        ],
+      };
+
+      const res = evaluatePositionState(pos, baseCandles);
+      expect(res).not.toBeNull();
+      expect(res?.closedPercent).toBeCloseTo(66.6, 1);
+      expect(res?.remainingPercent).toBeCloseTo(33.4, 1);
+      expect(res?.partialCloses).toHaveLength(2);
+      expect(res?.status).toBe('tp');
+    });
+
+    it('marks position as closed when partial closes reach 100%', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-eval-full-partial',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.088,
+        partialCloses: [
+          { time: 1300, percent: 50 },
+          { time: 1600, percent: 50 },
+        ],
+      };
+
+      const res = evaluatePositionState(pos, baseCandles);
+      expect(res).not.toBeNull();
+      expect(res?.status).toBe('closed');
+      expect(res?.closedPercent).toBe(100);
+      expect(res?.remainingPercent).toBe(0);
+      expect(res?.closedTime).toBe(1600);
+      expect(res?.exitPrice).toBe(1.0818);
+    });
+
+    it('supports closing in multiple steps across 3+ steps via resolveChartDataAtStep', () => {
+      const baseData: ForexChartData = {
+        symbol: 'EUR/USD',
+        defaultTimeframe: 'M5',
+        timeframes: {
+          M5: {
+            candles: [baseCandles[0]!],
+            drawings: [
+              {
+                id: 'pos-multi-step-cut',
+                type: 'position',
+                side: 'long',
+                color: '#22c55e',
+                fromTime: 1000,
+                toTime: 2200,
+                entryPrice: 1.082,
+                stopLoss: 1.0805,
+                takeProfit: 1.088,
+              },
+            ],
+          },
+        },
+        steps: [
+          {
+            time: 1300,
+            timeframes: {
+              M5: {
+                candles: [baseCandles[1]!],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pos-multi-step-cut',
+                      partialClosePercent: 25,
+                      note: 'Cut 1 (25%)',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          {
+            time: 1600,
+            timeframes: {
+              M5: {
+                candles: [baseCandles[2]!],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pos-multi-step-cut',
+                      partialClosePercent: 25,
+                      note: 'Cut 2 (25%)',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          {
+            time: 1900,
+            timeframes: {
+              M5: {
+                candles: [baseCandles[3]!],
+                drawings: {
+                  update: [
+                    {
+                      id: 'pos-multi-step-cut',
+                      partialClosePercent: 25,
+                      note: 'Cut 3 (25%)',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      };
+
+      const resolved = resolveChartDataAtStep(baseData, 3);
+      const pos = resolved.timeframes.M5?.drawings?.[0] as PositionDrawing;
+      const evaluated = evaluatePositionState(
+        pos,
+        resolved.timeframes.M5?.candles ?? [],
+      );
+      expect(evaluated?.partialCloses).toHaveLength(3);
+      expect(evaluated?.closedPercent).toBe(75);
+      expect(evaluated?.remainingPercent).toBe(25);
+    });
+
+    it('renders Closed 50% with diagonal P&L line, Remaining 50%, and keeps TP/SL boxes only after the cut', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-render-partial',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.085,
+        partialCloses: [{ time: 1300, percent: 50 }],
+      };
+      const wideTimeScale = {
+        timeToCoordinate: vi.fn((t: unknown) => {
+          const idx = baseCandles.findIndex((c) => c.time === Number(t));
+          if (idx === -1) return null;
+          return 60 + idx * 60;
+        }),
+      };
+      const series = createMockSeries();
+      const ctx = createMockContext();
+
+      renderPosition(
+        ctx as unknown as CanvasRenderingContext2D,
+        pos,
+        baseCandles,
+        wideTimeScale as never,
+        series as never,
+        1000,
+        false,
+        'M5',
+        { M5: 300 },
+        'dark',
+      );
+
+      const texts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+      expect(texts.some((t) => t.includes('Closed 50% (+0.8R)'))).toBe(true);
+      expect(texts.some((t) => t.includes('Remaining 50%'))).toBe(true);
+
+      const xFill = 60;
+      const xCut = 120;
+      const yEntry = series.priceToCoordinate(1.082);
+      const yCut = series.priceToCoordinate(1.0832);
+      const yTp = series.priceToCoordinate(1.085);
+      const ySl = series.priceToCoordinate(1.0805);
+
+      const moveCalls = ctx.moveTo.mock.calls;
+      const lineCalls = ctx.lineTo.mock.calls;
+      const hasDiagonal = moveCalls.some(
+        (m, idx) =>
+          Math.abs(Number(m[0]) - xFill) < 1 &&
+          Math.abs(Number(m[1]) - yEntry) < 1 &&
+          Math.abs(Number(lineCalls[idx]?.[0]) - xCut) < 1 &&
+          Math.abs(Number(lineCalls[idx]?.[1]) - yCut) < 1,
+      );
+      expect(hasDiagonal).toBe(true);
+
+      const fullTpHeight = Math.abs(yTp - yEntry);
+      const fullSlHeight = Math.abs(ySl - yEntry);
+      const fullTpBeforeCut = ctx.fillRect.mock.calls.some(([x, , , h]) => {
+        const rectX = Number(x);
+        const rectH = Number(h);
+        return rectX < xCut - 1 && Math.abs(rectH - fullTpHeight) < 1;
+      });
+      const fullSlBeforeCut = ctx.fillRect.mock.calls.some(([x, , , h]) => {
+        const rectX = Number(x);
+        const rectH = Number(h);
+        return rectX < xCut - 1 && Math.abs(rectH - fullSlHeight) < 1;
+      });
+      expect(fullTpBeforeCut).toBe(false);
+      expect(fullSlBeforeCut).toBe(true);
+    });
+
+    it('keeps TP side intact when partial close is taken on the SL side (loss)', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-render-partial-sl-side',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.085,
+        partialCloses: [{ time: 1300, percent: 50, price: 1.0812 }],
+      };
+      const wideTimeScale = {
+        timeToCoordinate: vi.fn((t: unknown) => {
+          const idx = baseCandles.findIndex((c) => c.time === Number(t));
+          if (idx === -1) return null;
+          return 60 + idx * 60;
+        }),
+      };
+      const series = createMockSeries();
+      const ctx = createMockContext();
+
+      renderPosition(
+        ctx as unknown as CanvasRenderingContext2D,
+        pos,
+        baseCandles,
+        wideTimeScale as never,
+        series as never,
+        1000,
+        false,
+        'M5',
+        { M5: 300 },
+        'dark',
+      );
+
+      const texts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+      expect(texts.some((t) => t.startsWith('Closed 50% (-'))).toBe(true);
+      expect(texts.some((t) => t.includes('Remaining 50%'))).toBe(true);
+
+      const xFill = 60;
+      const xCut = 120;
+      const yEntry = series.priceToCoordinate(1.082);
+      const yCut = series.priceToCoordinate(1.0812);
+      const yTp = series.priceToCoordinate(1.085);
+      const ySl = series.priceToCoordinate(1.0805);
+
+      const moveCalls = ctx.moveTo.mock.calls;
+      const lineCalls = ctx.lineTo.mock.calls;
+      const hasDiagonal = moveCalls.some(
+        (m, idx) =>
+          Math.abs(Number(m[0]) - xFill) < 1 &&
+          Math.abs(Number(m[1]) - yEntry) < 1 &&
+          Math.abs(Number(lineCalls[idx]?.[0]) - xCut) < 1 &&
+          Math.abs(Number(lineCalls[idx]?.[1]) - yCut) < 1,
+      );
+      expect(hasDiagonal).toBe(true);
+
+      const fullTpHeight = Math.abs(yTp - yEntry);
+      const fullSlHeight = Math.abs(ySl - yEntry);
+      const fullTpBeforeCut = ctx.fillRect.mock.calls.some(([x, , , h]) => {
+        const rectX = Number(x);
+        const rectH = Number(h);
+        return rectX < xCut - 1 && Math.abs(rectH - fullTpHeight) < 1;
+      });
+      const fullSlBeforeCut = ctx.fillRect.mock.calls.some(([x, , , h]) => {
+        const rectX = Number(x);
+        const rectH = Number(h);
+        return rectX < xCut - 1 && Math.abs(rectH - fullSlHeight) < 1;
+      });
+      expect(fullTpBeforeCut).toBe(true);
+      expect(fullSlBeforeCut).toBe(false);
+    });
+
+    it('renders two diagonal P&L lines, both Closed 33.3% labels, and Remaining 33.4% for 2 partial closes', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-render-two-partials',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.085,
+        partialCloses: [
+          { time: 1300, percent: 33.3 },
+          { time: 1600, percent: 33.3 },
+        ],
+      };
+      const wideTimeScale = {
+        timeToCoordinate: vi.fn((t: unknown) => {
+          const idx = baseCandles.findIndex((c) => c.time === Number(t));
+          if (idx === -1) return null;
+          return 60 + idx * 60;
+        }),
+      };
+      const series = createMockSeries();
+      const ctx = createMockContext();
+
+      renderPosition(
+        ctx as unknown as CanvasRenderingContext2D,
+        pos,
+        baseCandles,
+        wideTimeScale as never,
+        series as never,
+        1000,
+        false,
+        'M5',
+        { M5: 300 },
+        'dark',
+      );
+
+      const texts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+      const closedLabels = texts.filter((t) => t.startsWith('Closed 33.3%'));
+      expect(closedLabels).toHaveLength(2);
+      expect(texts.some((t) => t.includes('Remaining 33.4%'))).toBe(true);
+
+      const xFill = 60;
+      const yEntry = series.priceToCoordinate(1.082);
+      const moveCalls = ctx.moveTo.mock.calls;
+      const lineCalls = ctx.lineTo.mock.calls;
+      const hasCut1Diag = moveCalls.some(
+        (m, idx) =>
+          Math.abs(Number(m[0]) - xFill) < 1 &&
+          Math.abs(Number(m[1]) - yEntry) < 1 &&
+          Math.abs(Number(lineCalls[idx]?.[0]) - 120) < 1,
+      );
+      const hasCut2Diag = moveCalls.some(
+        (m, idx) =>
+          Math.abs(Number(m[0]) - xFill) < 1 &&
+          Math.abs(Number(m[1]) - yEntry) < 1 &&
+          Math.abs(Number(lineCalls[idx]?.[0]) - 180) < 1,
+      );
+      expect(hasCut1Diag).toBe(true);
+      expect(hasCut2Diag).toBe(true);
+    });
+
+    it('renders Closed 100% and CLOSED status with no TP/SL boxes when partial closes reach 100%', () => {
+      const pos: PositionDrawing = {
+        id: 'pos-render-full-partial',
+        type: 'position',
+        side: 'long',
+        color: '#22c55e',
+        fromTime: 1000,
+        toTime: 2200,
+        entryPrice: 1.082,
+        stopLoss: 1.0805,
+        takeProfit: 1.088,
+        partialCloses: [
+          { time: 1300, percent: 50 },
+          { time: 1600, percent: 50 },
+        ],
+      };
+      const wideTimeScale = {
+        timeToCoordinate: vi.fn((t: unknown) => {
+          const idx = baseCandles.findIndex((c) => c.time === Number(t));
+          if (idx === -1) return null;
+          return 60 + idx * 60;
+        }),
+      };
+      const series = createMockSeries();
+      const ctx = createMockContext();
+
+      renderPosition(
+        ctx as unknown as CanvasRenderingContext2D,
+        pos,
+        baseCandles,
+        wideTimeScale as never,
+        series as never,
+        1000,
+        false,
+        'M5',
+        { M5: 300 },
+        'dark',
+      );
+
+      const texts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+      expect(texts.some((t) => t.includes('CLOSED'))).toBe(true);
+      expect(texts.some((t) => t.includes('Closed 100%'))).toBe(true);
+      expect(texts.some((t) => t.startsWith('Target:'))).toBe(false);
+      expect(texts.some((t) => t.startsWith('Stop:'))).toBe(false);
+    });
   });
 });

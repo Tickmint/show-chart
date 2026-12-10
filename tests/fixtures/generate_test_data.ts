@@ -850,6 +850,8 @@ export function buildReplaySteps(
     string,
     'cancelled' | 'tp' | 'sl',
   ][] = [
+    ['buy-market', 'long', 'partial-half', 'tp'],
+    ['sell-limit', 'short', 'partial-third', 'tp'],
     ['buy-market', 'long', 'no-edit', 'tp'],
     ['buy-market', 'long', 'edited', 'sl'],
     ['sell-market', 'short', 'cancelled', 'cancelled'],
@@ -1476,7 +1478,8 @@ export function buildReplaySteps(
         : (laterCandles.find((c) => c.low <= entryP && entryP <= c.high) ??
           laterCandles[0]!);
 
-    if (variant === 'edited' && actionTimeP <= fillCandle.time) {
+    const isPartial = variant === 'partial-half' || variant === 'partial-third';
+    if ((variant === 'edited' || isPartial) && actionTimeP <= fillCandle.time) {
       while (
         actionStepNum < steps.length &&
         getPrimaryLastTimeAtStep(actionStepNum) <= fillCandle.time
@@ -1505,6 +1508,15 @@ export function buildReplaySteps(
     let tpP: number;
     let newSl: number | undefined;
     let newTp: number | undefined;
+
+    const secondCutStep =
+      variant === 'partial-third'
+        ? Math.min(endStepNum - 4, actionStepNum + 8)
+        : -1;
+    const secondCutTimeP =
+      secondCutStep > actionStepNum && secondCutStep <= steps.length
+        ? getPrimaryLastTimeAtStep(secondCutStep)
+        : actionTimeP;
 
     if (side === 'long' && outcome === 'tp') {
       const adverseLow = minCandleField([fillCandle, ...postFill], 'low');
@@ -1633,6 +1645,28 @@ export function buildReplaySteps(
         takeProfit: newTp,
         editedAt: actionTimeP,
       });
+    } else if (variant === 'partial-half') {
+      mergeDrawingMutation(steps[actionStepNum - 1]!, 'update', {
+        id: posId,
+        partialClosePercent: 50,
+        editedAt: actionTimeP,
+        note: 'Cut 50% (1/2) at end of step',
+      });
+    } else if (variant === 'partial-third') {
+      mergeDrawingMutation(steps[actionStepNum - 1]!, 'update', {
+        id: posId,
+        partialClosePercent: 33.3,
+        editedAt: actionTimeP,
+        note: 'Cut 1/3 (33.3%) at end of step',
+      });
+      if (secondCutStep > actionStepNum && secondCutStep <= steps.length) {
+        mergeDrawingMutation(steps[secondCutStep - 1]!, 'update', {
+          id: posId,
+          partialClosePercent: 33.3,
+          editedAt: secondCutTimeP,
+          note: 'Cut second 1/3 (33.3%)',
+        });
+      }
     }
   });
 
@@ -1859,6 +1893,57 @@ export function buildPositionScenarioDrawings(
       visible: true,
     });
   }
+
+  const pStartIdx = Math.max(0, baseCandles.length - 26);
+  const pEndIdx = baseCandles.length - 2;
+  const pCut1Idx = Math.min(pStartIdx + 8, pEndIdx - 6);
+  const pCut2Idx = Math.min(pStartIdx + 16, pEndIdx - 2);
+  const pStartC = baseCandles[pStartIdx]!;
+  const pEntry = roundTo(pStartC.open, decimals);
+  const pWin = baseCandles.slice(pStartIdx, pEndIdx + 1);
+  const pCutWin = baseCandles.slice(pStartIdx, pCut2Idx + 1);
+  const pBuffer = Math.max(volatility * 1.5, minTick * 10);
+  const pSl = roundTo(
+    Math.min(pEntry - pBuffer, minCandleField(pWin, 'low') - pBuffer),
+    decimals,
+  );
+  const pTp = roundTo(
+    Math.max(
+      pEntry + pBuffer * 2,
+      maxCandleField(pCutWin, 'high') + pBuffer * 1.5,
+    ),
+    decimals,
+  );
+  positions.push({
+    id: `${tfPrefix}-${pairSlug}-pos-partial-close-base`,
+    type: 'position',
+    side: 'long',
+    color: '#22c55e',
+    element: `${primaryTf} Pos 6: Partial Close (Scale-Out)`,
+    displayName: `${primaryTf} Pos 6: Partial Close`,
+    description:
+      'Long position with 2 partial closes (33.3% + 33.3%, 33.4% remaining)',
+    timeframe: primaryTf,
+    sourceTimeframe: primaryTf,
+    fromTime: pStartC.time,
+    toTime: baseCandles[pEndIdx]!.time,
+    entryPrice: pEntry,
+    stopLoss: pSl,
+    takeProfit: pTp,
+    partialCloses: [
+      {
+        time: baseCandles[pCut1Idx]!.time,
+        percent: 33.3,
+        note: 'Cut 1/3 (33.3%)',
+      },
+      {
+        time: baseCandles[pCut2Idx]!.time,
+        percent: 33.3,
+        note: 'Cut second 1/3 (33.3%)',
+      },
+    ],
+    visible: true,
+  });
 
   positions.push({
     id: `${tfPrefix}-${pairSlug}-pos-hidden-override`,

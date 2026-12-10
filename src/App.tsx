@@ -517,64 +517,6 @@ export const App: React.FC = () => {
     );
   }, [effectiveChartData.timeframes]);
 
-  const tourContext = useMemo(
-    () => ({
-      hasCaseSelector: shouldShowCaseSelector(cases.length),
-      hasTimeframeSelector: shouldShowTimeframeSelector(
-        availableTimeframes.length,
-      ),
-      hasReplayBar: hasSteps,
-      hasInfo: hasCandles,
-      hasElements: hasCandles,
-      hasNews,
-    }),
-    [cases.length, availableTimeframes.length, hasSteps, hasCandles, hasNews],
-  );
-
-  const handleStartTour = useCallback(() => {
-    if (hasSteps && !isReplayBarOpen) {
-      setIsReplayBarOpen(true);
-    }
-    if (tourTimerRef.current !== null) {
-      window.clearTimeout(tourTimerRef.current);
-      tourTimerRef.current = null;
-    }
-    tourCleanupRef.current?.();
-    tourCleanupRef.current = null;
-
-    tourTimerRef.current = window.setTimeout(() => {
-      tourTimerRef.current = null;
-      tourCleanupRef.current = startOnboardingTour(tourContext, {
-        mode: 'manual',
-      });
-    }, 80);
-  }, [hasSteps, isReplayBarOpen, tourContext]);
-
-  useEffect(() => {
-    if (!hasCandles || isLoadingCase) return;
-    if (getUnseenOnboardingSteps(tourContext).length === 0) return;
-
-    const timerId = window.setTimeout(() => {
-      tourCleanupRef.current?.();
-      tourCleanupRef.current = startOnboardingTour(tourContext, {
-        mode: 'auto',
-      });
-    }, 350);
-
-    return () => {
-      window.clearTimeout(timerId);
-    };
-  }, [hasCandles, isLoadingCase, tourContext]);
-
-  useEffect(() => {
-    return () => {
-      if (tourTimerRef.current !== null) {
-        window.clearTimeout(tourTimerRef.current);
-      }
-      tourCleanupRef.current?.();
-    };
-  }, []);
-
   useEffect(() => {
     if (isLoadingCase) {
       document.title = 'Loading case... - Forex Candlestick Chart';
@@ -728,6 +670,73 @@ export const App: React.FC = () => {
 
     return Array.from(map.values());
   }, [currentActiveDrawings, currentTfData.candles, currentTimeframe]);
+
+  const hasElements = hasCandles && activeElements.length > 0;
+
+  const tourContext = useMemo(
+    () => ({
+      hasCaseSelector: shouldShowCaseSelector(cases.length),
+      hasTimeframeSelector: shouldShowTimeframeSelector(
+        availableTimeframes.length,
+      ),
+      hasReplayBar: hasSteps,
+      hasInfo: hasCandles,
+      hasElements,
+      hasNews,
+    }),
+    [
+      cases.length,
+      availableTimeframes.length,
+      hasSteps,
+      hasCandles,
+      hasElements,
+      hasNews,
+    ],
+  );
+
+  const handleStartTour = useCallback(() => {
+    if (hasSteps && !isReplayBarOpen) {
+      setIsReplayBarOpen(true);
+    }
+    if (tourTimerRef.current !== null) {
+      window.clearTimeout(tourTimerRef.current);
+      tourTimerRef.current = null;
+    }
+    tourCleanupRef.current?.();
+    tourCleanupRef.current = null;
+
+    tourTimerRef.current = window.setTimeout(() => {
+      tourTimerRef.current = null;
+      tourCleanupRef.current = startOnboardingTour(tourContext, {
+        mode: 'manual',
+      });
+    }, 80);
+  }, [hasSteps, isReplayBarOpen, tourContext]);
+
+  useEffect(() => {
+    if (!hasCandles || isLoadingCase) return;
+    if (getUnseenOnboardingSteps(tourContext).length === 0) return;
+
+    const timerId = window.setTimeout(() => {
+      tourCleanupRef.current?.();
+      tourCleanupRef.current = startOnboardingTour(tourContext, {
+        mode: 'auto',
+      });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [hasCandles, isLoadingCase, tourContext]);
+
+  useEffect(() => {
+    return () => {
+      if (tourTimerRef.current !== null) {
+        window.clearTimeout(tourTimerRef.current);
+      }
+      tourCleanupRef.current?.();
+    };
+  }, []);
 
   const visibleElementsCount = useMemo(() => {
     return activeElements.filter((el) => {
@@ -1168,7 +1177,7 @@ export const App: React.FC = () => {
             </button>
           )}
 
-          {hasCandles && (
+          {hasElements && (
             <button
               id="btn-show-hide-item"
               onClick={() => setIsPopoverOpen((prev) => !prev)}
@@ -1305,7 +1314,7 @@ export const App: React.FC = () => {
                   </button>
                 )}
 
-                {hasCandles && (
+                {hasElements && (
                   <button
                     data-mobile-menu-action="elements"
                     onClick={() => {
@@ -1399,7 +1408,7 @@ export const App: React.FC = () => {
             </Suspense>
           )}
 
-          {isPopoverOpen && hasCandles && (
+          {isPopoverOpen && hasElements && (
             <Suspense fallback={null}>
               <LineItemsPopover
                 isOpen={isPopoverOpen}

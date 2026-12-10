@@ -85,7 +85,14 @@ export type LineDirection = 'up' | 'down';
 export type PositionSide = 'long' | 'short';
 export type PositionOrderType = 'market' | 'limit' | 'stop';
 export type PositionStatus =
-  'pending' | 'open' | 'tp' | 'sl' | 'missed' | 'cancelled';
+  'pending' | 'open' | 'tp' | 'sl' | 'missed' | 'cancelled' | 'closed';
+
+export interface PositionPartialClose {
+  time: number;
+  percent: number;
+  price?: number;
+  note?: string;
+}
 
 export interface PositionModification {
   time: number;
@@ -95,6 +102,8 @@ export interface PositionModification {
   toTime?: number;
   status?: PositionStatus;
   cancelledTime?: number;
+  partialClosePercent?: number;
+  partialClosePrice?: number;
   note?: string;
 }
 
@@ -238,6 +247,7 @@ export interface PositionDrawing extends BaseDrawing {
   initialStopLoss?: number;
   initialTakeProfit?: number;
   modifications?: PositionModification[];
+  partialCloses?: PositionPartialClose[];
   label?: string;
 }
 
