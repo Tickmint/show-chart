@@ -22,6 +22,7 @@ import {
   type PositionDrawing,
   type PositionModification,
   type PositionOrderType,
+  type PositionPartialClose,
   type PositionSide,
   type PositionStatus,
 } from '../types/chart.js';
@@ -653,7 +654,8 @@ export function normalizeDrawings(
         rawStatus === 'tp' ||
         rawStatus === 'sl' ||
         rawStatus === 'missed' ||
-        rawStatus === 'cancelled'
+        rawStatus === 'cancelled' ||
+        rawStatus === 'closed'
           ? rawStatus
           : rawStatus === 'canceled'
             ? 'cancelled'
@@ -684,7 +686,8 @@ export function normalizeDrawings(
             rawModStatus === 'tp' ||
             rawModStatus === 'sl' ||
             rawModStatus === 'missed' ||
-            rawModStatus === 'cancelled'
+            rawModStatus === 'cancelled' ||
+            rawModStatus === 'closed'
               ? rawModStatus
               : rawModStatus === 'canceled'
                 ? 'cancelled'
@@ -694,6 +697,26 @@ export function normalizeDrawings(
             rawModCancelledTime !== undefined
               ? normalizeTimestamp(rawModCancelledTime as number | string)
               : undefined;
+          const rawModPartialPct =
+            typeof m.partialClosePercent === 'number'
+              ? m.partialClosePercent
+              : typeof m.closePercent === 'number'
+                ? m.closePercent
+                : typeof m.cutPercent === 'number'
+                  ? m.cutPercent
+                  : undefined;
+          const modPartialPct =
+            rawModPartialPct !== undefined &&
+            Number.isFinite(rawModPartialPct) &&
+            rawModPartialPct > 0
+              ? Math.min(100, rawModPartialPct)
+              : undefined;
+          const rawModPartialPrice =
+            typeof m.partialClosePrice === 'number'
+              ? m.partialClosePrice
+              : typeof m.closePrice === 'number'
+                ? m.closePrice
+                : undefined;
           const modItem: PositionModification = {
             time: modTime,
             ...(typeof m.entryPrice === 'number'
@@ -710,12 +733,54 @@ export function normalizeDrawings(
             ...(modCancelledTime !== undefined
               ? { cancelledTime: modCancelledTime }
               : {}),
+            ...(modPartialPct !== undefined
+              ? { partialClosePercent: modPartialPct }
+              : {}),
+            ...(rawModPartialPrice !== undefined
+              ? { partialClosePrice: rawModPartialPrice }
+              : {}),
             ...(typeof m.note === 'string' ? { note: m.note } : {}),
           };
           parsedMods.push(modItem);
         }
         if (parsedMods.length > 0) {
           modifications = parsedMods;
+        }
+      }
+
+      let partialCloses: PositionPartialClose[] | undefined;
+      if (Array.isArray(d.partialCloses) && d.partialCloses.length > 0) {
+        const parsedPartials: PositionPartialClose[] = [];
+        for (const rawPc of d.partialCloses) {
+          if (!rawPc || typeof rawPc !== 'object') continue;
+          const pc = rawPc as Record<string, unknown>;
+          const pcTime =
+            pc.time !== undefined
+              ? normalizeTimestamp(pc.time as number | string)
+              : undefined;
+          const pcPct =
+            typeof pc.percent === 'number'
+              ? pc.percent
+              : typeof pc.closePercent === 'number'
+                ? pc.closePercent
+                : undefined;
+          if (
+            pcTime === undefined ||
+            pcPct === undefined ||
+            !Number.isFinite(pcPct) ||
+            pcPct <= 0
+          ) {
+            continue;
+          }
+          parsedPartials.push({
+            time: pcTime,
+            percent: Math.min(100, pcPct),
+            ...(typeof pc.price === 'number' ? { price: pc.price } : {}),
+            ...(typeof pc.note === 'string' ? { note: pc.note } : {}),
+          });
+        }
+        if (parsedPartials.length > 0) {
+          partialCloses = parsedPartials;
         }
       }
 
@@ -773,6 +838,7 @@ export function normalizeDrawings(
           ? { initialTakeProfit: d.initialTakeProfit }
           : {}),
         ...(modifications ? { modifications } : {}),
+        ...(partialCloses ? { partialCloses } : {}),
         label:
           typeof d.label === 'string'
             ? d.label

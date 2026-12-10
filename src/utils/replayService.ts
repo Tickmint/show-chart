@@ -10,6 +10,7 @@ import {
   type ForexChartData,
   type PositionDrawing,
   type PositionModification,
+  type PositionPartialClose,
   type PositionStatus,
   type TimeframeData,
 } from '../types/chart.js';
@@ -154,8 +155,29 @@ function normalizePatchedDrawing(
       delete merged.canceledTime;
     }
 
+    const rawPartialObj =
+      patch.partialClose && typeof patch.partialClose === 'object'
+        ? (patch.partialClose as Record<string, unknown>)
+        : undefined;
+    const rawPartialPercent =
+      typeof patch.partialClosePercent === 'number'
+        ? patch.partialClosePercent
+        : typeof patch.closePercent === 'number'
+          ? patch.closePercent
+          : typeof patch.cutPercent === 'number'
+            ? patch.cutPercent
+            : typeof rawPartialObj?.percent === 'number'
+              ? rawPartialObj.percent
+              : undefined;
+    const hasPartialClosePatch =
+      (rawPartialPercent !== undefined &&
+        Number.isFinite(rawPartialPercent) &&
+        rawPartialPercent > 0) ||
+      Array.isArray(patch.partialCloses);
+
     const hasPositionMutation =
       isCancelPatch ||
+      hasPartialClosePatch ||
       patch.entryPrice !== undefined ||
       patch.stopLoss !== undefined ||
       patch.takeProfit !== undefined ||
@@ -174,13 +196,102 @@ function normalizePatchedDrawing(
         merged.initialTakeProfit = existingPos.takeProfit;
       }
 
+      if (hasPartialClosePatch) {
+        const prevPartials: PositionPartialClose[] = Array.isArray(
+          existingPos.partialCloses,
+        )
+          ? existingPos.partialCloses.map((p) => ({ ...p }))
+          : [];
+        if (
+          rawPartialPercent !== undefined &&
+          Number.isFinite(rawPartialPercent) &&
+          rawPartialPercent > 0
+        ) {
+          const pcTime =
+            toOptionalUnixSeconds(patch.partialCloseTime) ??
+            toOptionalUnixSeconds(rawPartialObj?.time) ??
+            toOptionalUnixSeconds(patch.editedAt) ??
+            toOptionalUnixSeconds(stepTime);
+          if (pcTime !== undefined) {
+            const pcPrice =
+              typeof patch.partialClosePrice === 'number'
+                ? patch.partialClosePrice
+                : typeof patch.closePrice === 'number'
+                  ? patch.closePrice
+                  : typeof patch.cutPrice === 'number'
+                    ? patch.cutPrice
+                    : typeof rawPartialObj?.price === 'number'
+                      ? rawPartialObj.price
+                      : undefined;
+            const pcNote =
+              typeof rawPartialObj?.note === 'string'
+                ? rawPartialObj.note
+                : typeof patch.note === 'string'
+                  ? patch.note
+                  : undefined;
+            prevPartials.push({
+              time: pcTime,
+              percent: Math.min(100, rawPartialPercent),
+              ...(pcPrice !== undefined ? { price: pcPrice } : {}),
+              ...(pcNote !== undefined ? { note: pcNote } : {}),
+            });
+          }
+        }
+        if (Array.isArray(patch.partialCloses)) {
+          for (const rawItem of patch.partialCloses) {
+            if (!rawItem || typeof rawItem !== 'object') continue;
+            const item = rawItem as Record<string, unknown>;
+            const itemPct =
+              typeof item.percent === 'number' ? item.percent : undefined;
+            const itemTime =
+              toOptionalUnixSeconds(item.time) ??
+              toOptionalUnixSeconds(patch.editedAt) ??
+              toOptionalUnixSeconds(stepTime);
+            if (
+              itemPct !== undefined &&
+              Number.isFinite(itemPct) &&
+              itemPct > 0 &&
+              itemTime !== undefined
+            ) {
+              prevPartials.push({
+                time: itemTime,
+                percent: Math.min(100, itemPct),
+                ...(typeof item.price === 'number'
+                  ? { price: item.price }
+                  : {}),
+                ...(typeof item.note === 'string' ? { note: item.note } : {}),
+              });
+            }
+          }
+        }
+        merged.partialCloses = prevPartials;
+      }
+
+      delete merged.partialClose;
+      delete merged.partialClosePercent;
+      delete merged.partialClosePrice;
+      delete merged.closePercent;
+      delete merged.cutPercent;
+      delete merged.closePrice;
+      delete merged.cutPrice;
+      delete merged.partialCloseTime;
+
+      const hasModFields =
+        isCancelPatch ||
+        patch.entryPrice !== undefined ||
+        patch.stopLoss !== undefined ||
+        patch.takeProfit !== undefined ||
+        patch.toTime !== undefined ||
+        patch.status !== undefined ||
+        patch.cancelledTime !== undefined;
+
       const editTime =
         toOptionalUnixSeconds(patch.editedAt) ??
         toOptionalUnixSeconds(patch.cancelledTime) ??
         toOptionalUnixSeconds(patch.canceledTime) ??
         toOptionalUnixSeconds(stepTime);
 
-      if (editTime !== undefined) {
+      if (hasModFields && editTime !== undefined) {
         const prevMods = Array.isArray(existingPos.modifications)
           ? existingPos.modifications.map((m) => ({ ...m }))
           : [];

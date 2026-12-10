@@ -3,6 +3,7 @@ import {
   type PositionDrawing,
   type PositionModification,
   type PositionOrderType,
+  type PositionPartialClose,
   type PositionSide,
   type PositionStatus,
 } from '../types/chart.js';
@@ -28,6 +29,17 @@ export interface PositionSegment {
   stopLoss: number;
   takeProfit: number;
   isEdited: boolean;
+}
+
+export interface EvaluatedPartialClose {
+  time: number;
+  candleIndex: number;
+  price: number;
+  percent: number;
+  remainingPercent: number;
+  pnlRatio: number;
+  weightedPnlRatio: number;
+  note?: string;
 }
 
 export interface PositionEvaluation {
@@ -57,6 +69,10 @@ export interface PositionEvaluation {
   activeEntryPrice: number;
   activeStopLoss: number;
   activeTakeProfit: number;
+  partialCloses: EvaluatedPartialClose[];
+  closedPercent: number;
+  remainingPercent: number;
+  realizedPnlRatio: number;
 }
 
 function toUnixSeconds(val: number | string | undefined): number | undefined {
@@ -143,7 +159,12 @@ export function evaluatePositionState(
         )
         .join(',')
     : '';
-  const cacheKey = `${drawing.id}|${drawing.fromTime ?? ''}|${drawing.toTime ?? ''}|${drawing.entryPrice}|${drawing.stopLoss}|${drawing.takeProfit}|${drawing.initialEntryPrice ?? ''}|${drawing.initialStopLoss ?? ''}|${drawing.initialTakeProfit ?? ''}|${drawing.status ?? ''}|${drawing.cancelledTime ?? ''}|${modsKey}|${drawing.orderType ?? ''}|${currentTimeframe ?? ''}`;
+  const partialsKey = Array.isArray(drawing.partialCloses)
+    ? drawing.partialCloses
+        .map((p) => `${p.time}:${p.percent}:${p.price ?? ''}`)
+        .join(',')
+    : '';
+  const cacheKey = `${drawing.id}|${drawing.fromTime ?? ''}|${drawing.toTime ?? ''}|${drawing.entryPrice}|${drawing.stopLoss}|${drawing.takeProfit}|${drawing.initialEntryPrice ?? ''}|${drawing.initialStopLoss ?? ''}|${drawing.initialTakeProfit ?? ''}|${drawing.status ?? ''}|${drawing.cancelledTime ?? ''}|${modsKey}|${partialsKey}|${drawing.orderType ?? ''}|${currentTimeframe ?? ''}`;
   if (byKey.has(cacheKey)) {
     return byKey.get(cacheKey) ?? null;
   }
@@ -280,10 +301,42 @@ function evaluatePositionStateUncached(
     }
   }
 
+  const rawPartialCloses: PositionPartialClose[] = [];
+  if (Array.isArray(drawing.partialCloses)) {
+    for (const pc of drawing.partialCloses) {
+      if (pc && Number.isFinite(pc.percent) && pc.percent > 0) {
+        rawPartialCloses.push({
+          time: pc.time,
+          percent: Math.min(100, pc.percent),
+          ...(typeof pc.price === 'number' ? { price: pc.price } : {}),
+          ...(typeof pc.note === 'string' ? { note: pc.note } : {}),
+        });
+      }
+    }
+  }
+  for (const m of sortedMods) {
+    if (
+      typeof m.partialClosePercent === 'number' &&
+      Number.isFinite(m.partialClosePercent) &&
+      m.partialClosePercent > 0
+    ) {
+      rawPartialCloses.push({
+        time: m.time,
+        percent: Math.min(100, m.partialClosePercent),
+        ...(typeof m.partialClosePrice === 'number'
+          ? { price: m.partialClosePrice }
+          : {}),
+        ...(typeof m.note === 'string' ? { note: m.note } : {}),
+      });
+    }
+  }
+  const sortedPartials = rawPartialCloses.sort((a, b) => a.time - b.time);
+
   const hasSimpleStatusOverride =
     Boolean(drawing.status) &&
     drawing.status !== 'cancelled' &&
     sortedMods.length === 0 &&
+    sortedPartials.length === 0 &&
     cancelTime === undefined;
 
   if (hasSimpleStatusOverride && drawing.status) {
@@ -381,6 +434,10 @@ function evaluatePositionStateUncached(
       activeEntryPrice: drawing.entryPrice,
       activeStopLoss: drawing.stopLoss,
       activeTakeProfit: drawing.takeProfit,
+      partialCloses: [],
+      closedPercent: overriddenStatus === 'closed' ? 100 : 0,
+      remainingPercent: overriddenStatus === 'closed' ? 0 : 100,
+      realizedPnlRatio: 0,
     };
   }
 
@@ -388,6 +445,11 @@ function evaluatePositionStateUncached(
   let curSl = initSl;
   let curTp = initTp;
   let modCursor = 0;
+  let partialCursor = 0;
+  let remainingPercent = 100;
+  let closedPercent = 0;
+  let realizedPnlRatio = 0;
+  const evaluatedPartials: EvaluatedPartialClose[] = [];
 
   let filledIndex = -1;
   let filledPrice = initEntry;
@@ -493,6 +555,55 @@ function evaluatePositionStateUncached(
         exitPrice = curTp;
         break;
       }
+
+      while (
+        partialCursor < sortedPartials.length &&
+        sortedPartials[partialCursor]!.time <= c.time &&
+        remainingPercent > 0
+      ) {
+        const pc = sortedPartials[partialCursor]!;
+        partialCursor++;
+        const actualPercent = Math.min(remainingPercent, pc.percent);
+        if (actualPercent <= 0) continue;
+        const closePrice = typeof pc.price === 'number' ? pc.price : c.close;
+        const initRisk = Math.abs(filledPrice - initSl);
+        const curRisk = Math.abs(filledPrice - curSl);
+        const baseRisk = initRisk > 0 ? initRisk : curRisk;
+        const slicePnl =
+          baseRisk > 0
+            ? (side === 'long'
+                ? closePrice - filledPrice
+                : filledPrice - closePrice) / baseRisk
+            : 0;
+        const weightedPnl = slicePnl * (actualPercent / 100);
+        closedPercent = Math.min(100, closedPercent + actualPercent);
+        remainingPercent = Math.max(0, 100 - closedPercent);
+        realizedPnlRatio += weightedPnl;
+        evaluatedPartials.push({
+          time: c.time,
+          candleIndex: i,
+          price: closePrice,
+          percent: actualPercent,
+          remainingPercent,
+          pnlRatio: slicePnl,
+          weightedPnlRatio: weightedPnl,
+          ...(pc.note !== undefined ? { note: pc.note } : {}),
+        });
+        if (remainingPercent <= 1e-6) {
+          remainingPercent = 0;
+          closedPercent = 100;
+          status = 'closed';
+          closedIndex = i;
+          exitPrice = closePrice;
+          endIndex = i;
+          endCandle = c;
+          isInfinite = false;
+          break;
+        }
+      }
+      if (status === 'closed') {
+        break;
+      }
     }
 
     if (cancelTime !== undefined && c.time >= cancelTime) {
@@ -515,7 +626,12 @@ function evaluatePositionStateUncached(
   currentSeg.endIndex = lastLoopIndex;
   currentSeg.endTime = candles[lastLoopIndex]!.time;
 
-  if (status !== 'sl' && status !== 'tp' && status !== 'cancelled') {
+  if (
+    status !== 'sl' &&
+    status !== 'tp' &&
+    status !== 'cancelled' &&
+    status !== 'closed'
+  ) {
     if (filledIndex === -1) {
       status = !isInfinite && windowCompleted ? 'missed' : 'pending';
       exitPrice = curEntry;
@@ -527,29 +643,39 @@ function evaluatePositionStateUncached(
   }
 
   const activeEntry = filledIndex !== -1 ? filledPrice : curEntry;
-  const risk = Math.abs(activeEntry - curSl);
+  const initRiskVal = Math.abs(activeEntry - initSl);
+  const curRiskVal = Math.abs(activeEntry - curSl);
+  const risk =
+    evaluatedPartials.length > 0 && initRiskVal > 0 ? initRiskVal : curRiskVal;
   const reward = Math.abs(curTp - activeEntry);
-  const riskRewardRatio = risk > 0 ? reward / risk : 0;
+  const riskRewardRatio = curRiskVal > 0 ? reward / curRiskVal : 0;
 
   const filledCandle = filledIndex !== -1 ? candles[filledIndex]! : null;
   const closedCandle = closedIndex !== -1 ? candles[closedIndex]! : null;
 
-  const isInProfit =
-    filledIndex === -1
-      ? false
-      : status === 'tp'
-        ? true
-        : status === 'sl'
-          ? false
-          : side === 'long'
-            ? exitPrice >= filledPrice
-            : exitPrice <= filledPrice;
-
-  const pnlRatio =
+  const remainingPnlRatio =
     filledIndex !== -1 && risk > 0
       ? (side === 'long' ? exitPrice - filledPrice : filledPrice - exitPrice) /
         risk
       : 0;
+
+  const pnlRatio =
+    evaluatedPartials.length > 0
+      ? realizedPnlRatio + (remainingPercent / 100) * remainingPnlRatio
+      : remainingPnlRatio;
+
+  const isInProfit =
+    filledIndex === -1
+      ? false
+      : evaluatedPartials.length > 0
+        ? pnlRatio >= 0
+        : status === 'tp'
+          ? true
+          : status === 'sl'
+            ? false
+            : side === 'long'
+              ? exitPrice >= filledPrice
+              : exitPrice <= filledPrice;
 
   return {
     side,
@@ -578,5 +704,9 @@ function evaluatePositionStateUncached(
     activeEntryPrice: activeEntry,
     activeStopLoss: curSl,
     activeTakeProfit: curTp,
+    partialCloses: evaluatedPartials,
+    closedPercent,
+    remainingPercent,
+    realizedPnlRatio,
   };
 }

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -204,5 +206,40 @@ describe('Element grouping (Timeframe -> Drawing Type -> Elements)', () => {
     );
 
     expect(html).toContain('1/2');
+  });
+
+  it('App.tsx hides Elements button and popover when activeElements.length is 0 (0/0)', () => {
+    const appPath = path.resolve(__dirname, '../src/App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+
+    expect(appContent).toContain(
+      'const hasElements = hasCandles && activeElements.length > 0;',
+    );
+
+    const desktopBtnIdx = appContent.indexOf('id="btn-show-hide-item"');
+    expect(desktopBtnIdx).toBeGreaterThan(-1);
+    const desktopPrefix = appContent.slice(
+      Math.max(0, desktopBtnIdx - 120),
+      desktopBtnIdx,
+    );
+    expect(desktopPrefix).toContain('{hasElements && (');
+
+    const mobileBtnIdx = appContent.indexOf(
+      'data-mobile-menu-action="elements"',
+    );
+    expect(mobileBtnIdx).toBeGreaterThan(-1);
+    const mobilePrefix = appContent.slice(
+      Math.max(0, mobileBtnIdx - 120),
+      mobileBtnIdx,
+    );
+    expect(mobilePrefix).toContain('{hasElements && (');
+
+    const popoverIdx = appContent.indexOf('<LineItemsPopover');
+    expect(popoverIdx).toBeGreaterThan(-1);
+    const popoverPrefix = appContent.slice(
+      Math.max(0, popoverIdx - 150),
+      popoverIdx,
+    );
+    expect(popoverPrefix).toContain('{isPopoverOpen && hasElements && (');
   });
 });

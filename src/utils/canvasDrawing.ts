@@ -1255,6 +1255,11 @@ export function renderPosition(
       evalState.cancelledCandle.time as Time,
     );
     boxRight = xCancelCoord !== null ? xCancelCoord + halfBar : paneWidth;
+  } else if (evalState.status === 'closed' && evalState.closedCandle) {
+    const xCloseCoord = timeScale.timeToCoordinate(
+      evalState.closedCandle.time as Time,
+    );
+    boxRight = xCloseCoord !== null ? xCloseCoord + halfBar : paneWidth;
   } else if (evalState.isInfinite) {
     boxRight = paneWidth;
   } else if (evalState.endCandle) {
@@ -1327,126 +1332,404 @@ export function renderPosition(
       ? 0.24
       : 0.16;
 
-  if (evalState.segments.length > 1) {
-    for (let sIdx = 0; sIdx < evalState.segments.length; sIdx++) {
-      const seg = evalState.segments[sIdx]!;
-      const isLastSeg = sIdx === evalState.segments.length - 1;
-      const xSegStart = timeScale.timeToCoordinate(seg.startTime as Time);
-      const xSegEnd = timeScale.timeToCoordinate(seg.endTime as Time);
-      const segLeft =
-        sIdx === 0
-          ? boxLeft
-          : xSegStart !== null
-            ? xSegStart - halfBar
-            : boxLeft;
-      const segRight = isLastSeg
-        ? boxRight
-        : xSegEnd !== null
-          ? xSegEnd + halfBar
-          : boxRight;
-      const segWidth = Math.max(2, segRight - segLeft);
+  const fmtPct = (v: number): string =>
+    Number.isInteger(v) ? `${v}%` : `${Number(v.toFixed(1))}%`;
 
-      const segYEntry = series.priceToCoordinate(seg.entryPrice);
-      const segYTp = series.priceToCoordinate(seg.takeProfit);
-      const segYSl = series.priceToCoordinate(seg.stopLoss);
-      if (segYEntry === null || segYTp === null || segYSl === null) continue;
+  const isDarkTheme = theme === 'dark';
+  const textHalo = isDarkTheme
+    ? 'rgba(15, 23, 42, 0.72)'
+    : 'rgba(255, 255, 255, 0.85)';
 
-      const segAlpha = isLastSeg ? zoneAlpha : zoneAlpha * 0.55;
-      ctx.fillStyle = colorWithAlpha(tpBase, segAlpha);
-      ctx.fillRect(
-        segLeft,
-        Math.min(segYEntry, segYTp),
-        segWidth,
-        Math.max(1, Math.abs(segYTp - segYEntry)),
-      );
-      ctx.fillStyle = colorWithAlpha(slBase, segAlpha);
-      ctx.fillRect(
-        segLeft,
-        Math.min(segYEntry, segYSl),
-        segWidth,
-        Math.max(1, Math.abs(segYSl - segYEntry)),
-      );
+  const hasPartials = evalState.partialCloses.length > 0;
+  let activeLeft = boxLeft;
+  let hasRemainingZone = true;
 
+  if (hasPartials) {
+    const lastCut =
+      evalState.partialCloses[evalState.partialCloses.length - 1]!;
+    const xLastCut = timeScale.timeToCoordinate(lastCut.time as Time);
+    if (xLastCut !== null) {
+      activeLeft = Math.max(boxLeft, xLastCut);
+    }
+    hasRemainingZone =
+      evalState.remainingPercent > 0 && boxRight > activeLeft + 1;
+  }
+
+  const activeBoxWidth = Math.max(4, boxRight - activeLeft);
+
+  if (hasPartials) {
+    if (activeLeft > boxLeft) {
       ctx.beginPath();
-      ctx.strokeStyle = entryLineCol;
-      ctx.lineWidth = isHovered ? 1.25 : 1;
-      ctx.setLineDash(!isLastSeg || isUnfilled ? [4, 4] : []);
-      ctx.moveTo(segLeft, segYEntry);
-      ctx.lineTo(segRight, segYEntry);
+      ctx.strokeStyle = colorWithAlpha(entryLineCol, 0.65);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.moveTo(boxLeft, yEntry);
+      ctx.lineTo(activeLeft, yEntry);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
 
-      if (sIdx > 0 && segLeft >= 0 && segLeft <= paneWidth) {
-        const divTop = Math.min(segYTp, segYSl, segYEntry);
-        const divBottom = Math.max(segYTp, segYSl, segYEntry);
+    if (hasRemainingZone) {
+      if (evalState.segments.length > 1) {
+        for (let sIdx = 0; sIdx < evalState.segments.length; sIdx++) {
+          const seg = evalState.segments[sIdx]!;
+          const isLastSeg = sIdx === evalState.segments.length - 1;
+          const xSegStart = timeScale.timeToCoordinate(seg.startTime as Time);
+          const xSegEnd = timeScale.timeToCoordinate(seg.endTime as Time);
+          const rawSegLeft =
+            sIdx === 0
+              ? activeLeft
+              : xSegStart !== null
+                ? xSegStart - halfBar
+                : activeLeft;
+          const segRight = isLastSeg
+            ? boxRight
+            : xSegEnd !== null
+              ? xSegEnd + halfBar
+              : boxRight;
+          if (segRight <= activeLeft) continue;
+          const segLeft = Math.max(rawSegLeft, activeLeft);
+          const segWidth = Math.max(2, segRight - segLeft);
+
+          const segYEntry = series.priceToCoordinate(seg.entryPrice);
+          const segYTp = series.priceToCoordinate(seg.takeProfit);
+          const segYSl = series.priceToCoordinate(seg.stopLoss);
+          if (segYEntry === null || segYTp === null || segYSl === null)
+            continue;
+
+          const segAlpha = isLastSeg ? zoneAlpha : zoneAlpha * 0.55;
+          ctx.fillStyle = colorWithAlpha(tpBase, segAlpha);
+          ctx.fillRect(
+            segLeft,
+            Math.min(segYEntry, segYTp),
+            segWidth,
+            Math.max(1, Math.abs(segYTp - segYEntry)),
+          );
+          ctx.fillStyle = colorWithAlpha(slBase, segAlpha);
+          ctx.fillRect(
+            segLeft,
+            Math.min(segYEntry, segYSl),
+            segWidth,
+            Math.max(1, Math.abs(segYSl - segYEntry)),
+          );
+
+          ctx.beginPath();
+          ctx.strokeStyle = entryLineCol;
+          ctx.lineWidth = isHovered ? 1.25 : 1;
+          ctx.setLineDash(!isLastSeg || isUnfilled ? [4, 4] : []);
+          ctx.moveTo(segLeft, segYEntry);
+          ctx.lineTo(segRight, segYEntry);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (segLeft > activeLeft && segLeft >= 0 && segLeft <= paneWidth) {
+            const divTop = Math.min(segYTp, segYSl, segYEntry);
+            const divBottom = Math.max(segYTp, segYSl, segYEntry);
+            ctx.beginPath();
+            ctx.strokeStyle = tvGray;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.moveTo(segLeft, divTop);
+            ctx.lineTo(segLeft, divBottom);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+      } else {
+        ctx.fillStyle = colorWithAlpha(tpBase, zoneAlpha);
+        ctx.fillRect(activeLeft, tpTop, activeBoxWidth, tpHeight);
+
+        ctx.fillStyle = colorWithAlpha(slBase, zoneAlpha);
+        ctx.fillRect(activeLeft, slTop, activeBoxWidth, slHeight);
+
+        ctx.beginPath();
+        ctx.strokeStyle = entryLineCol;
+        ctx.lineWidth = isHovered ? 1.25 : 1;
+        ctx.setLineDash(isUnfilled ? [4, 4] : []);
+        ctx.moveTo(activeLeft, yEntry);
+        ctx.lineTo(boxRight, yEntry);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (activeLeft >= 0 && activeLeft <= paneWidth) {
         ctx.beginPath();
         ctx.strokeStyle = tvGray;
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 3]);
-        ctx.moveTo(segLeft, divTop);
-        ctx.lineTo(segLeft, divBottom);
+        ctx.moveTo(activeLeft, outerTop);
+        ctx.lineTo(activeLeft, outerBottom);
         ctx.stroke();
         ctx.setLineDash([]);
       }
     }
-  } else {
-    ctx.fillStyle = colorWithAlpha(tpBase, zoneAlpha);
-    ctx.fillRect(boxLeft, tpTop, boxWidth, tpHeight);
 
-    ctx.fillStyle = colorWithAlpha(slBase, zoneAlpha);
-    ctx.fillRect(boxLeft, slTop, boxWidth, slHeight);
+    let prevCutX = boxLeft;
+    for (const pc of evalState.partialCloses) {
+      const xCut = timeScale.timeToCoordinate(pc.time as Time);
+      if (xCut === null) continue;
+      const segLeft = prevCutX;
+      const segRight = Math.max(segLeft, xCut);
+      const segWidth = segRight - segLeft;
+      if (segWidth >= 1) {
+        if (pc.pnlRatio >= 0) {
+          ctx.fillStyle = colorWithAlpha(slBase, zoneAlpha);
+          ctx.fillRect(segLeft, slTop, segWidth, slHeight);
+        } else {
+          ctx.fillStyle = colorWithAlpha(tpBase, zoneAlpha);
+          ctx.fillRect(segLeft, tpTop, segWidth, tpHeight);
+        }
+      }
+      prevCutX = segRight;
+    }
 
-    ctx.beginPath();
-    ctx.strokeStyle = entryLineCol;
-    ctx.lineWidth = isHovered ? 1.25 : 1;
-    ctx.setLineDash(isUnfilled ? [4, 4] : []);
-    ctx.moveTo(boxLeft, yEntry);
-    ctx.lineTo(boxRight, yEntry);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
+    const fillAnchorTime =
+      evalState.filledCandle?.time ?? evalState.startCandle.time;
+    const xFillAnchor = timeScale.timeToCoordinate(fillAnchorTime as Time);
+    const sliceAlphaBase =
+      (isHovered ? 0.28 : 0.2) / Math.sqrt(evalState.partialCloses.length);
 
-  if (drawing.showIndicator !== false) {
+    for (let pcIdx = 0; pcIdx < evalState.partialCloses.length; pcIdx++) {
+      const pc = evalState.partialCloses[pcIdx]!;
+      const xCut = timeScale.timeToCoordinate(pc.time as Time);
+      const yCut = series.priceToCoordinate(pc.price);
+      if (xCut === null || yCut === null) continue;
+      if (xCut < -20 || xCut > paneWidth + 20) continue;
+
+      const cutCol = pc.pnlRatio >= 0 ? tpBase : slBase;
+      const xStartDiag = xFillAnchor ?? boxLeft;
+      const sliceLeft = Math.min(xStartDiag, xCut);
+      const sliceWidth = Math.abs(xCut - xStartDiag);
+      const sliceTop = Math.min(yEntry, yCut);
+      const sliceHeight = Math.abs(yCut - yEntry);
+
+      if (sliceWidth >= 1 && sliceHeight >= 1) {
+        ctx.fillStyle = colorWithAlpha(cutCol, sliceAlphaBase);
+        ctx.fillRect(sliceLeft, sliceTop, sliceWidth, sliceHeight);
+      }
+
+      ctx.beginPath();
+      ctx.strokeStyle = colorWithAlpha(cutCol, 0.9);
+      ctx.lineWidth = isHovered ? 1.5 : 1.15;
+      ctx.setLineDash([4, 4]);
+      ctx.moveTo(xStartDiag, yEntry);
+      ctx.lineTo(xCut, yCut);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.strokeStyle = colorWithAlpha(cutCol, 0.7);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.moveTo(xCut, sliceTop);
+      ctx.lineTo(xCut, sliceTop + sliceHeight);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.arc(xCut, yCut, isHovered ? 4 : 3, 0, Math.PI * 2);
+      ctx.fillStyle = cutCol;
+      ctx.fill();
+
+      if (drawing.showLabels !== false) {
+        const sign = pc.pnlRatio >= 0 ? '+' : '';
+        const cutLabel = `Closed ${fmtPct(pc.percent)} (${sign}${pc.pnlRatio.toFixed(1)}R)`;
+        ctx.font =
+          '600 9px Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        const cw = ctx.measureText(cutLabel).width + 10;
+        const ch = 16;
+        const cx = xCut - cw / 2;
+        const staggerY = (pcIdx % 2) * (ch + 3);
+        const cy =
+          yCut <= yEntry ? yCut - ch - 5 - staggerY : yCut + 5 + staggerY;
+        ctx.fillStyle = colorWithAlpha(cutCol, isDarkTheme ? 0.35 : 0.22);
+        if (typeof ctx.roundRect === 'function') {
+          ctx.beginPath();
+          ctx.roundRect(cx, cy, cw, ch, 3);
+          ctx.fill();
+          ctx.strokeStyle = colorWithAlpha(cutCol, 0.75);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          ctx.fillRect(cx, cy, cw, ch);
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (typeof ctx.strokeText === 'function') {
+          ctx.strokeStyle = textHalo;
+          ctx.lineWidth = 2;
+          ctx.lineJoin = 'round';
+          ctx.strokeText(cutLabel, xCut, cy + ch / 2 + 0.5);
+        }
+        ctx.fillStyle = isDarkTheme
+          ? '#ffffff'
+          : pc.pnlRatio >= 0
+            ? '#065f46'
+            : '#991b1b';
+        ctx.fillText(cutLabel, xCut, cy + ch / 2 + 0.5);
+      }
+    }
+
     if (
+      hasRemainingZone &&
+      drawing.showIndicator !== false &&
       !isUnfilled &&
-      evalState.filledCandle &&
       evalState.closedCandle !== null
     ) {
-      const xFillRaw = timeScale.timeToCoordinate(
-        evalState.filledCandle.time as Time,
-      );
       const xExitRaw = timeScale.timeToCoordinate(
         evalState.closedCandle.time as Time,
       );
       const yExit = series.priceToCoordinate(evalState.exitPrice);
-
-      if (xFillRaw !== null && xExitRaw !== null && yExit !== null) {
+      if (xExitRaw !== null && yExit !== null && xExitRaw > activeLeft + 1) {
         const indicatorCol = drawing.indicatorColor
           ? adaptColorForTheme(drawing.indicatorColor, theme)
           : tvGray;
         const outcomeCol =
           evalState.status === 'tp' || evalState.isInProfit ? tpBase : slBase;
-
-        const progLeft = Math.min(xFillRaw, xExitRaw);
-        const progWidth = Math.abs(xExitRaw - xFillRaw);
+        const progWidth = Math.abs(xExitRaw - activeLeft);
         const progTop = Math.min(yEntry, yExit);
         const progHeight = Math.abs(yExit - yEntry);
         if (progWidth >= 1 && progHeight >= 1) {
           ctx.fillStyle = colorWithAlpha(outcomeCol, isHovered ? 0.3 : 0.22);
-          ctx.fillRect(progLeft, progTop, progWidth, progHeight);
+          ctx.fillRect(activeLeft, progTop, progWidth, progHeight);
         }
-
         ctx.beginPath();
         ctx.strokeStyle = indicatorCol;
         ctx.lineWidth = isHovered ? 1.5 : 1;
         ctx.setLineDash([4, 4]);
-        ctx.moveTo(xFillRaw, yEntry);
+        ctx.moveTo(activeLeft, yEntry);
         ctx.lineTo(xExitRaw, yExit);
         ctx.stroke();
         ctx.setLineDash([]);
       }
     }
+  } else {
+    if (evalState.segments.length > 1) {
+      for (let sIdx = 0; sIdx < evalState.segments.length; sIdx++) {
+        const seg = evalState.segments[sIdx]!;
+        const isLastSeg = sIdx === evalState.segments.length - 1;
+        const xSegStart = timeScale.timeToCoordinate(seg.startTime as Time);
+        const xSegEnd = timeScale.timeToCoordinate(seg.endTime as Time);
+        const segLeft =
+          sIdx === 0
+            ? boxLeft
+            : xSegStart !== null
+              ? xSegStart - halfBar
+              : boxLeft;
+        const segRight = isLastSeg
+          ? boxRight
+          : xSegEnd !== null
+            ? xSegEnd + halfBar
+            : boxRight;
+        const segWidth = Math.max(2, segRight - segLeft);
+
+        const segYEntry = series.priceToCoordinate(seg.entryPrice);
+        const segYTp = series.priceToCoordinate(seg.takeProfit);
+        const segYSl = series.priceToCoordinate(seg.stopLoss);
+        if (segYEntry === null || segYTp === null || segYSl === null) continue;
+
+        const segAlpha = isLastSeg ? zoneAlpha : zoneAlpha * 0.55;
+        ctx.fillStyle = colorWithAlpha(tpBase, segAlpha);
+        ctx.fillRect(
+          segLeft,
+          Math.min(segYEntry, segYTp),
+          segWidth,
+          Math.max(1, Math.abs(segYTp - segYEntry)),
+        );
+        ctx.fillStyle = colorWithAlpha(slBase, segAlpha);
+        ctx.fillRect(
+          segLeft,
+          Math.min(segYEntry, segYSl),
+          segWidth,
+          Math.max(1, Math.abs(segYSl - segYEntry)),
+        );
+
+        ctx.beginPath();
+        ctx.strokeStyle = entryLineCol;
+        ctx.lineWidth = isHovered ? 1.25 : 1;
+        ctx.setLineDash(!isLastSeg || isUnfilled ? [4, 4] : []);
+        ctx.moveTo(segLeft, segYEntry);
+        ctx.lineTo(segRight, segYEntry);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (sIdx > 0 && segLeft >= 0 && segLeft <= paneWidth) {
+          const divTop = Math.min(segYTp, segYSl, segYEntry);
+          const divBottom = Math.max(segYTp, segYSl, segYEntry);
+          ctx.beginPath();
+          ctx.strokeStyle = tvGray;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.moveTo(segLeft, divTop);
+          ctx.lineTo(segLeft, divBottom);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    } else {
+      ctx.fillStyle = colorWithAlpha(tpBase, zoneAlpha);
+      ctx.fillRect(boxLeft, tpTop, boxWidth, tpHeight);
+
+      ctx.fillStyle = colorWithAlpha(slBase, zoneAlpha);
+      ctx.fillRect(boxLeft, slTop, boxWidth, slHeight);
+
+      ctx.beginPath();
+      ctx.strokeStyle = entryLineCol;
+      ctx.lineWidth = isHovered ? 1.25 : 1;
+      ctx.setLineDash(isUnfilled ? [4, 4] : []);
+      ctx.moveTo(boxLeft, yEntry);
+      ctx.lineTo(boxRight, yEntry);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (drawing.showIndicator !== false) {
+      if (
+        !isUnfilled &&
+        evalState.filledCandle &&
+        evalState.closedCandle !== null
+      ) {
+        const xFillRaw = timeScale.timeToCoordinate(
+          evalState.filledCandle.time as Time,
+        );
+        const xExitRaw = timeScale.timeToCoordinate(
+          evalState.closedCandle.time as Time,
+        );
+        const yExit = series.priceToCoordinate(evalState.exitPrice);
+
+        if (xFillRaw !== null && xExitRaw !== null && yExit !== null) {
+          const indicatorCol = drawing.indicatorColor
+            ? adaptColorForTheme(drawing.indicatorColor, theme)
+            : tvGray;
+          const outcomeCol =
+            evalState.status === 'tp' || evalState.isInProfit ? tpBase : slBase;
+
+          const progLeft = Math.min(xFillRaw, xExitRaw);
+          const progWidth = Math.abs(xExitRaw - xFillRaw);
+          const progTop = Math.min(yEntry, yExit);
+          const progHeight = Math.abs(yExit - yEntry);
+          if (progWidth >= 1 && progHeight >= 1) {
+            ctx.fillStyle = colorWithAlpha(outcomeCol, isHovered ? 0.3 : 0.22);
+            ctx.fillRect(progLeft, progTop, progWidth, progHeight);
+          }
+
+          ctx.beginPath();
+          ctx.strokeStyle = indicatorCol;
+          ctx.lineWidth = isHovered ? 1.5 : 1;
+          ctx.setLineDash([4, 4]);
+          ctx.moveTo(xFillRaw, yEntry);
+          ctx.lineTo(xExitRaw, yExit);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
   }
+
+  const labelCenterLeft =
+    hasPartials && hasRemainingZone ? activeLeft : boxLeft;
+  const labelSpanWidth =
+    hasPartials && hasRemainingZone ? activeBoxWidth : boxWidth;
 
   if (drawing.showLabels !== false && boxWidth >= 48) {
     const statusText =
@@ -1454,21 +1737,29 @@ export function renderPosition(
         ? 'TP HIT'
         : evalState.status === 'sl'
           ? 'SL HIT'
-          : evalState.status === 'open'
-            ? 'OPEN'
-            : evalState.status === 'cancelled'
-              ? 'CANCELLED'
-              : evalState.status === 'missed'
-                ? 'MISSED'
-                : 'PENDING';
+          : evalState.status === 'closed'
+            ? 'CLOSED'
+            : evalState.status === 'open'
+              ? 'OPEN'
+              : evalState.status === 'cancelled'
+                ? 'CANCELLED'
+                : evalState.status === 'missed'
+                  ? 'MISSED'
+                  : 'PENDING';
 
     const rrText =
-      evalState.riskRewardRatio > 0
+      evalState.riskRewardRatio > 0 && (!hasPartials || hasRemainingZone)
         ? `R:R 1:${evalState.riskRewardRatio.toFixed(1)}`
         : '';
+    const remSuffix = hasPartials
+      ? evalState.remainingPercent > 0
+        ? `Remaining ${fmtPct(evalState.remainingPercent)}`
+        : 'Closed 100%'
+      : '';
 
     const line1 = `${evalState.orderTypeLabel} • ${statusText}`;
-    const line2 = rrText;
+    const line2 =
+      rrText && remSuffix ? `${rrText} • ${remSuffix}` : rrText || remSuffix;
 
     ctx.setLineDash([]);
     ctx.font =
@@ -1477,7 +1768,7 @@ export function renderPosition(
     const w2 = line2 ? ctx.measureText(line2).width : 0;
     const pillW = Math.max(w1, w2) + 16;
     const pillH = line2 ? 30 : 20;
-    const pillX = boxLeft + boxWidth / 2 - pillW / 2;
+    const pillX = labelCenterLeft + labelSpanWidth / 2 - pillW / 2;
     const pillY = Math.min(yEntry - pillH / 2, outerBottom - pillH);
 
     const pillCol =
@@ -1552,7 +1843,11 @@ export function renderPosition(
       }
     }
 
-    if ((isHovered || boxWidth >= 140) && outerHeight >= 40) {
+    if (
+      (!hasPartials || hasRemainingZone) &&
+      (isHovered || labelSpanWidth >= 140) &&
+      outerHeight >= 40
+    ) {
       const drawEdgePill = (
         text: string,
         bgColor: string,
@@ -1564,7 +1859,7 @@ export function renderPosition(
         const tw = ctx.measureText(text).width;
         const pw = tw + 14;
         const ph = 18;
-        const px = boxLeft + boxWidth / 2 - pw / 2;
+        const px = labelCenterLeft + labelSpanWidth / 2 - pw / 2;
         const py = isAbove ? anchorY - ph - 4 : anchorY + 4;
         if (px + pw < 0 || px > paneWidth || py + ph < 0) return;
         ctx.fillStyle = colorWithAlpha(bgColor, pillFillAlpha);
