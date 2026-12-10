@@ -23,11 +23,7 @@ export function getCaseDocumentTitle(
   const chartTitle = (chartData?.title || '').trim();
   const chartSymbol = (chartData?.symbol || '').trim();
 
-  if (title && caseName && title !== caseName) {
-    return `${title} - ${caseName}`;
-  }
-
-  const primaryTitle = title || caseName || name || chartTitle || chartSymbol;
+  const primaryTitle = caseName || title || name || chartTitle || chartSymbol;
   return primaryTitle || DEFAULT_DOCUMENT_TITLE;
 }
 

@@ -44,7 +44,7 @@ describe('Case Title & Header Management', () => {
       ).toBe('EUR/USD');
     });
 
-    it('should format document title combining item title and overall case name when different', () => {
+    it('should return only overall caseName when both item title and caseName are present', () => {
       const mockCase: Partial<ChartCase> = {
         title: 'Asian Liquidity Sweep & London Expansion',
         caseName: 'EUR/USD Market Structure',
@@ -52,9 +52,7 @@ describe('Case Title & Header Management', () => {
       };
 
       const result = getCaseDocumentTitle(mockCase);
-      expect(result).toBe(
-        'Asian Liquidity Sweep & London Expansion - EUR/USD Market Structure',
-      );
+      expect(result).toBe('EUR/USD Market Structure');
     });
 
     it('should not duplicate when title and caseName are identical', () => {
@@ -211,15 +209,11 @@ describe('Case Title & Header Management', () => {
       expect(bundle).toHaveLength(2);
       expect(bundle[0]?.caseName).toBe('EUR/USD Deep Dive Study');
       expect(bundle[0]?.title).toBe('Scenario 1: Bullish Breakout');
-      expect(getCaseDocumentTitle(bundle[0])).toBe(
-        'Scenario 1: Bullish Breakout - EUR/USD Deep Dive Study',
-      );
+      expect(getCaseDocumentTitle(bundle[0])).toBe('EUR/USD Deep Dive Study');
 
       expect(bundle[1]?.caseName).toBe('EUR/USD Deep Dive Study');
       expect(bundle[1]?.title).toBe('Scenario 2: Bearish Retest');
-      expect(getCaseDocumentTitle(bundle[1])).toBe(
-        'Scenario 2: Bearish Retest - EUR/USD Deep Dive Study',
-      );
+      expect(getCaseDocumentTitle(bundle[1])).toBe('EUR/USD Deep Dive Study');
     });
 
     it('should set caseName for fallback single R2 cases', async () => {
