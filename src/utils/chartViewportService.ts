@@ -81,3 +81,43 @@ export function computeReplayFollowRange(
 
   return prevRange;
 }
+
+export interface SeriesState {
+  count: number;
+  firstTime: number | null;
+  lastTime: number | null;
+}
+
+export const EMPTY_SERIES_STATE: SeriesState = {
+  count: 0,
+  firstTime: null,
+  lastTime: null,
+};
+
+export type SeriesUpdateMode = 'none' | 'clear' | 'incremental' | 'replace';
+
+export function planCandleSeriesUpdate(
+  previous: SeriesState,
+  candles: ReadonlyArray<{ time: number }>,
+  isSameViewport: boolean,
+): { mode: SeriesUpdateMode; next: SeriesState } {
+  if (candles.length === 0) {
+    return {
+      mode: previous.count > 0 ? 'clear' : 'none',
+      next: EMPTY_SERIES_STATE,
+    };
+  }
+  const next: SeriesState = {
+    count: candles.length,
+    firstTime: candles[0]!.time,
+    lastTime: candles[candles.length - 1]!.time,
+  };
+  const grows =
+    isSameViewport &&
+    previous.count > 0 &&
+    previous.lastTime !== null &&
+    candles.length >= previous.count &&
+    candles[0]!.time === previous.firstTime &&
+    candles[previous.count - 1]!.time >= previous.lastTime;
+  return { mode: grows ? 'incremental' : 'replace', next };
+}

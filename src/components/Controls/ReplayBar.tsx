@@ -28,6 +28,8 @@ export interface ReplayBarProps {
   stepMeta: ReplayStepMetadata | null;
   position: ReplayBarPosition | null;
   onStepChange: (nextIndex: number) => void;
+  prevStepIndex?: number;
+  nextStepIndex?: number;
   onTogglePlay: () => void;
   onSpeedChange: (speed: ReplaySpeed) => void;
   onPositionChange: (pos: ReplayBarPosition) => void;
@@ -42,6 +44,8 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
   stepMeta,
   position,
   onStepChange,
+  prevStepIndex,
+  nextStepIndex,
   onTogglePlay,
   onSpeedChange,
   onPositionChange,
@@ -203,7 +207,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
         </button>
 
         <button
-          onClick={() => onStepChange(currentStepIndex - 1)}
+          onClick={() => onStepChange(prevStepIndex ?? currentStepIndex - 1)}
           disabled={currentStepIndex <= 0}
           className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
           title="Previous step (←)"
@@ -230,7 +234,7 @@ export const ReplayBar: React.FC<ReplayBarProps> = ({
         </button>
 
         <button
-          onClick={() => onStepChange(currentStepIndex + 1)}
+          onClick={() => onStepChange(nextStepIndex ?? currentStepIndex + 1)}
           disabled={currentStepIndex >= totalSteps}
           className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
           title="Next step (→)"

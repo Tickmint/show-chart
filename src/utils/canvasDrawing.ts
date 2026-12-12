@@ -476,6 +476,16 @@ export interface PoiTextLayoutParams {
   fontSize?: number;
   paddingRight?: number;
   halfBar?: number;
+  ownerId?: string;
+  lineSegments?: HorizontalSegment[];
+  occupiedRects?: ObstacleRect[];
+}
+
+export interface HorizontalSegment {
+  ownerId: string;
+  y: number;
+  left: number;
+  right: number;
 }
 
 export type KeyLevelTextLayoutParams = PoiTextLayoutParams;
@@ -508,6 +518,9 @@ export function computePoiTextLayout({
   fontSize = 11,
   paddingRight = 14,
   halfBar = 5.5,
+  ownerId,
+  lineSegments = [],
+  occupiedRects = [],
 }: PoiTextLayoutParams): PoiTextLayoutResult {
   const hiddenResult: PoiTextLayoutResult = {
     visible: false,
@@ -563,6 +576,28 @@ export function computePoiTextLayout({
     return false;
   };
 
+  const checkDrawingOverlap = (
+    xL: number,
+    xR: number,
+    yT: number,
+    yB: number,
+  ): boolean => {
+    for (const seg of lineSegments) {
+      if (seg.ownerId === ownerId) continue;
+      if (seg.right < xL || seg.left > xR) continue;
+      if (seg.y >= yT - 1 && seg.y <= yB + 1) return true;
+    }
+    for (const rect of occupiedRects) {
+      if (rect.right < xL || rect.left > xR) continue;
+      if (rect.bottom < yT || rect.top > yB) continue;
+      return true;
+    }
+    return false;
+  };
+
+  const isBlocked = (xL: number, xR: number, yT: number, yB: number): boolean =>
+    checkCandleOverlap(xL, xR, yT, yB) || checkDrawingOverlap(xL, xR, yT, yB);
+
   let maxCandleX = -Infinity;
   for (let i = 0; i < visibleCoords.length; i++) {
     const cx = visibleCoords[i]!.x;
@@ -586,7 +621,7 @@ export function computePoiTextLayout({
   const standardYBottom = standardY + textHeight / 2;
 
   if (standardLeft >= boxLeft + 4) {
-    const overlaps = checkCandleOverlap(
+    const overlaps = isBlocked(
       standardLeft - 2,
       standardRight + 2,
       standardYTop,
@@ -617,7 +652,15 @@ export function computePoiTextLayout({
       maxCandleX + halfBar + textWidth + 24,
     );
     const freeLeft = freeRight - textWidth;
-    if (freeLeft > maxCandleX + halfBar + 2) {
+    if (
+      freeLeft > maxCandleX + halfBar + 2 &&
+      !checkDrawingOverlap(
+        freeLeft - 2,
+        freeRight + 2,
+        standardYTop,
+        standardYBottom,
+      )
+    ) {
       return {
         visible: true,
         displayText: trimmedText,
@@ -639,7 +682,7 @@ export function computePoiTextLayout({
     candR -= step
   ) {
     const candL = candR - textWidth;
-    const overlaps = checkCandleOverlap(
+    const overlaps = isBlocked(
       candL - 2,
       candR + 2,
       standardYTop,
@@ -664,7 +707,7 @@ export function computePoiTextLayout({
   if (
     topY + textHeight / 2 <= midY &&
     standardLeft >= boxLeft + 4 &&
-    !checkCandleOverlap(
+    !isBlocked(
       standardLeft - 2,
       standardRight + 2,
       topY - textHeight / 2,
@@ -688,7 +731,7 @@ export function computePoiTextLayout({
   if (
     botY - textHeight / 2 >= midY &&
     standardLeft >= boxLeft + 4 &&
-    !checkCandleOverlap(
+    !isBlocked(
       standardLeft - 2,
       standardRight + 2,
       botY - textHeight / 2,
@@ -706,6 +749,41 @@ export function computePoiTextLayout({
       boxLeftLineEnd: Math.max(boxLeft, standardLeft - 6),
       boxRightLineStart: Math.min(boxRight, standardRight + 6),
     };
+  }
+
+  const outsideOffset = textHeight / 2 + 3;
+  const outsideYs = [
+    Math.min(boxTop, boxBottom) - outsideOffset,
+    Math.max(boxTop, boxBottom) + outsideOffset,
+  ];
+  for (const outsideY of outsideYs) {
+    for (
+      let candR = standardRight;
+      candR >= boxLeft + textWidth + 6;
+      candR -= step
+    ) {
+      const candL = candR - textWidth;
+      if (
+        !isBlocked(
+          candL - 2,
+          candR + 2,
+          outsideY - textHeight / 2,
+          outsideY + textHeight / 2,
+        )
+      ) {
+        return {
+          visible: true,
+          displayText: trimmedText,
+          x: candL,
+          y: outsideY,
+          width: textWidth,
+          height: textHeight,
+          clearsCandles: true,
+          boxLeftLineEnd: boxRight,
+          boxRightLineStart: boxRight,
+        };
+      }
+    }
   }
 
   if (standardLeft < boxLeft + 4) {
@@ -757,6 +835,74 @@ export function computePoiTextLayout({
 
 export const computeKeyLevelTextLayout = computePoiTextLayout;
 
+export interface PoiTextContext {
+  segments: HorizontalSegment[];
+  occupied: ObstacleRect[];
+}
+
+function hasCenterLine(drawing: PoiDrawing): boolean {
+  return (
+    drawing.showCenterLine === true ||
+    (drawing.centerLineStyle !== undefined &&
+      drawing.centerLineStyle !== 'none' &&
+      drawing.showCenterLine !== false)
+  );
+}
+
+export function extractHorizontalSegments(
+  drawings: Drawing[],
+  candles: Candle[],
+  timeScale: ITimeScaleApi<Time>,
+  series: ISeriesApi<'Candlestick'>,
+  paneWidth: number,
+  currentTimeframe?: string,
+  timeframeUnits?: Record<string, number>,
+): HorizontalSegment[] {
+  if (candles.length === 0) return [];
+  const targetTf = currentTimeframe || 'H4';
+  const segments: HorizontalSegment[] = [];
+
+  for (const d of drawings) {
+    if (d.type !== 'poi' && d.type !== 'keyLevel') continue;
+    const poi = d as PoiDrawing;
+    const bounds = resolvePoiBounds({
+      fromTime: poi.fromTime,
+      toTime: poi.toTime,
+      fromCandleIndex: poi.fromCandleIndex,
+      topPrice: poi.topPrice,
+      bottomPrice: poi.bottomPrice,
+      isInfinite: poi.isInfinite,
+      mode: poi.mode,
+      candleCount: poi.candleCount,
+      targetCandleCount: poi.targetCandleCount,
+      sourceTimeframe: poi.sourceTimeframe || targetTf,
+      targetTimeframe: targetTf,
+      targetCandles: candles,
+      customUnits: timeframeUnits,
+    });
+    if (!bounds) continue;
+    const xStart = timeScale.timeToCoordinate(bounds.startCandle.time as Time);
+    if (xStart === null) continue;
+    let right = paneWidth;
+    if (!bounds.isInfinite && bounds.endCandle) {
+      const xEnd = timeScale.timeToCoordinate(bounds.endCandle.time as Time);
+      if (xEnd !== null) right = xEnd;
+    }
+    const yTop = series.priceToCoordinate(bounds.topPrice);
+    const yBottom = series.priceToCoordinate(bounds.bottomPrice);
+    if (yTop === null || yBottom === null) continue;
+
+    const ys: number[] = [];
+    if (poi.showBorder) ys.push(yTop, yBottom);
+    if (hasCenterLine(poi)) ys.push((yTop + yBottom) / 2);
+    for (const y of ys) {
+      segments.push({ ownerId: poi.id, y, left: xStart, right });
+    }
+  }
+
+  return segments;
+}
+
 export function renderPoi(
   ctx: CanvasRenderingContext2D,
   drawing: PoiDrawing,
@@ -768,6 +914,7 @@ export function renderPoi(
   currentTimeframe?: string,
   timeframeUnits?: Record<string, number>,
   theme: ThemeMode = 'dark',
+  textContext?: PoiTextContext,
 ): void {
   if (candles.length === 0) return;
 
@@ -929,7 +1076,19 @@ export function renderPoi(
       fontSize,
       halfBar,
       paddingRight: 14,
+      ownerId: drawing.id,
+      lineSegments: textContext?.segments,
+      occupiedRects: textContext?.occupied,
     });
+
+    if (layout.visible && textContext) {
+      textContext.occupied.push({
+        left: layout.x,
+        right: layout.x + layout.width,
+        top: layout.y - layout.height / 2,
+        bottom: layout.y + layout.height / 2,
+      });
+    }
 
     if (shouldDrawCenterLine) {
       const centerLineColor = drawing.centerLineColor

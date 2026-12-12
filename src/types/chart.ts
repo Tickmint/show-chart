@@ -121,6 +121,7 @@ export interface BaseDrawing {
   visible?: boolean;
   description?: string;
   sourceTimeframe?: string;
+  priority?: number;
 }
 
 export interface LineDrawing extends BaseDrawing {

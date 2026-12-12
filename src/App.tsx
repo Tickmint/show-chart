@@ -49,7 +49,8 @@ import {
   getStepMetadata,
   resolveChartDataAtStep,
   getReplayIntervalMs,
-  getNextPlaybackStep,
+  getNextActiveStep,
+  getPrevActiveStep,
   getPlayToggleResult,
   getSavedReplayBarState,
   saveReplayBarState,
@@ -247,19 +248,6 @@ export const App: React.FC = () => {
     };
   }, [isMobileMenuOpen]);
 
-  useEffect(() => {
-    if (!isPlaying) return;
-    const intervalMs = getReplayIntervalMs(playbackSpeed);
-    const timerId = window.setInterval(() => {
-      setStepState((prev) => {
-        const baseIdx = prev.caseKey === activeCaseKey ? prev.index : 0;
-        const { nextStep } = getNextPlaybackStep(baseIdx, totalSteps);
-        return { caseKey: activeCaseKey, index: nextStep };
-      });
-    }, intervalMs);
-    return () => window.clearInterval(timerId);
-  }, [isPlaying, playbackSpeed, activeCaseKey, totalSteps]);
-
   const currentTimeframe = useMemo(() => {
     const tfs = Object.keys(chartData.timeframes || {});
     if (tfs.length === 0) return '';
@@ -277,6 +265,32 @@ export const App: React.FC = () => {
     selectedTimeframeState,
     activeCaseKey,
   ]);
+
+  const nextActiveStep = getNextActiveStep(
+    chartData,
+    currentStepIndex,
+    currentTimeframe,
+  );
+  const prevActiveStep = getPrevActiveStep(
+    chartData,
+    currentStepIndex,
+    currentTimeframe,
+  );
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const intervalMs = getReplayIntervalMs(playbackSpeed);
+    const timerId = window.setInterval(() => {
+      setStepState((prev) => {
+        const baseIdx = prev.caseKey === activeCaseKey ? prev.index : 0;
+        return {
+          caseKey: activeCaseKey,
+          index: getNextActiveStep(chartData, baseIdx, currentTimeframe),
+        };
+      });
+    }, intervalMs);
+    return () => window.clearInterval(timerId);
+  }, [isPlaying, playbackSpeed, activeCaseKey, chartData, currentTimeframe]);
 
   const setCurrentTimeframe = useCallback(
     (tf: string) => {
@@ -861,12 +875,12 @@ export const App: React.FC = () => {
         }
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
-          handleStepChange(currentStepIndex - 1);
+          handleStepChange(prevActiveStep);
           return;
         }
         if (e.key === 'ArrowRight') {
           e.preventDefault();
-          handleStepChange(currentStepIndex + 1);
+          handleStepChange(nextActiveStep);
           return;
         }
         if (e.key === 'Home') {
@@ -894,6 +908,8 @@ export const App: React.FC = () => {
     cases.length,
     currentCaseIndex,
     currentStepIndex,
+    nextActiveStep,
+    prevActiveStep,
     handleStepChange,
     handleSwitchCase,
     handleTogglePlay,
@@ -1470,6 +1486,8 @@ export const App: React.FC = () => {
             stepMeta={currentStepMeta}
             position={replayBarPosition}
             onStepChange={handleStepChange}
+            prevStepIndex={prevActiveStep}
+            nextStepIndex={nextActiveStep}
             onTogglePlay={handleTogglePlay}
             onSpeedChange={setPlaybackSpeed}
             onPositionChange={setReplayBarPosition}

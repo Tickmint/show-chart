@@ -32,9 +32,12 @@ import {
   renderPosition,
   renderCandleNews,
   renderCandleLabels,
+  extractHorizontalSegments,
   type NewsAnchor,
+  type PoiTextContext,
 } from '../../utils/canvasDrawing.js';
 import { canInheritTimeframe } from '../../utils/timeframeService.js';
+import { hideDuplicateDrawings } from '../../utils/drawingOverlapService.js';
 import {
   MIN_BAR_SPACING,
   MAX_BAR_SPACING,
@@ -43,6 +46,9 @@ import {
   DEFAULT_SCALE_MARGINS,
   computeDefaultViewport,
   computeReplayFollowRange,
+  EMPTY_SERIES_STATE,
+  planCandleSeriesUpdate,
+  type SeriesState,
 } from '../../utils/chartViewportService.js';
 import {
   THEME_PALETTES,
@@ -134,9 +140,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       bottom: -1,
     });
     const lastViewportResetKeyRef = useRef<string | undefined>(undefined);
-    const prevCandleCountRef = useRef<number>(0);
-    const prevFirstCandleTimeRef = useRef<number | null>(null);
-    const prevLastCandleTimeRef = useRef<number | null>(null);
+    const seriesStateRef = useRef<SeriesState>(EMPTY_SERIES_STATE);
 
     const latestPropsRef = useRef({
       candles,
@@ -241,43 +245,60 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
 
       const timeScale = chart.timeScale();
 
-      for (const drawing of currentDrawings) {
-        const elId = drawing.group || drawing.element || 'Elements';
+      const shownDrawings = hideDuplicateDrawings(
+        currentDrawings.filter((drawing) => {
+          const elId = drawing.group || drawing.element || 'Elements';
 
-        const isElementVisible =
-          elVis[elId] !== undefined ? elVis[elId] : drawing.visible !== false;
-        if (!isElementVisible) continue;
+          const isElementVisible =
+            elVis[elId] !== undefined ? elVis[elId] : drawing.visible !== false;
+          if (!isElementVisible) return false;
 
-        const isCommon = !drawing.sourceTimeframe;
-        if (isCommon && !scopes.common) continue;
-        if (!isCommon && !scopes.timeframe) continue;
+          const isCommon = !drawing.sourceTimeframe;
+          if (isCommon && !scopes.common) return false;
+          if (!isCommon && !scopes.timeframe) return false;
 
-        if (isPiboDrawing(drawing)) {
-          if (
+          if (isPiboDrawing(drawing)) {
+            if (
+              drawing.sourceTimeframe &&
+              drawing.sourceTimeframe !== currentTf
+            ) {
+              return false;
+            }
+          } else if (
             drawing.sourceTimeframe &&
-            drawing.sourceTimeframe !== currentTf
+            !canInheritTimeframe(drawing.sourceTimeframe, currentTf, tfUnits)
           ) {
-            continue;
+            return false;
           }
-        } else if (
-          drawing.sourceTimeframe &&
-          !canInheritTimeframe(drawing.sourceTimeframe, currentTf, tfUnits)
-        ) {
-          continue;
-        }
 
-        if (
-          !isCommon &&
-          drawing.type !== 'poi' &&
-          drawing.type !== 'keyLevel' &&
-          drawing.type !== 'pibo' &&
-          drawing.type !== 'fibonacci' &&
-          !isPositionDrawing(drawing) &&
-          drawing.sourceTimeframe !== currentTf &&
-          drawing.stretch === false
-        ) {
-          continue;
-        }
+          return !(
+            !isCommon &&
+            drawing.type !== 'poi' &&
+            drawing.type !== 'keyLevel' &&
+            drawing.type !== 'pibo' &&
+            drawing.type !== 'fibonacci' &&
+            !isPositionDrawing(drawing) &&
+            drawing.sourceTimeframe !== currentTf &&
+            drawing.stretch === false
+          );
+        }),
+      );
+
+      const poiTextContext: PoiTextContext = {
+        segments: extractHorizontalSegments(
+          shownDrawings,
+          currentCandles,
+          timeScale,
+          series,
+          paneWidth,
+          currentTf,
+          tfUnits,
+        ),
+        occupied: [],
+      };
+
+      for (const drawing of shownDrawings) {
+        const elId = drawing.group || drawing.element || 'Elements';
 
         const isHovered = hoveredEl === elId || hoveredId === drawing.id;
 
@@ -306,6 +327,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
               currentTf,
               tfUnits,
               currentTheme,
+              poiTextContext,
             );
           } else if (isPiboDrawing(drawing)) {
             renderPibo(
@@ -774,16 +796,26 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
     }, [contextMenu]);
 
     useEffect(() => {
-      if (!candlestickSeriesRef.current || candles.length === 0) return;
+      if (!candlestickSeriesRef.current) return;
 
+      const previous = seriesStateRef.current;
       const isSameViewport =
         viewportResetKey !== undefined &&
         lastViewportResetKeyRef.current === viewportResetKey &&
-        prevCandleCountRef.current > 0;
+        previous.count > 0;
+      const plan = planCandleSeriesUpdate(previous, candles, isSameViewport);
+      if (plan.mode === 'none' || plan.mode === 'clear') {
+        if (plan.mode === 'clear') {
+          candlestickSeriesRef.current.setData([]);
+          requestCanvasRedraw();
+        }
+        seriesStateRef.current = plan.next;
+        return;
+      }
       const prevRange = isSameViewport
         ? chartRef.current?.timeScale().getVisibleLogicalRange()
         : null;
-      const prevCount = prevCandleCountRef.current;
+      const prevCount = previous.count;
 
       if (!isSameViewport) {
         const precision = detectPricePrecision(candles);
@@ -803,15 +835,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         });
       }
 
-      const canIncrementalUpdate =
-        isSameViewport &&
-        prevCount > 0 &&
-        candles.length >= prevCount &&
-        candles[0]!.time === prevFirstCandleTimeRef.current &&
-        prevLastCandleTimeRef.current !== null &&
-        candles[prevCount - 1]!.time >= prevLastCandleTimeRef.current;
-
-      if (canIncrementalUpdate) {
+      if (plan.mode === 'incremental') {
         const startUpdateIdx = Math.max(0, prevCount - 1);
         for (let i = startUpdateIdx; i < candles.length; i++) {
           const c = candles[i]!;
@@ -834,8 +858,7 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
         candlestickSeriesRef.current.setData(chartCandles);
       }
 
-      prevFirstCandleTimeRef.current = candles[0]!.time;
-      prevLastCandleTimeRef.current = candles[candles.length - 1]!.time;
+      seriesStateRef.current = plan.next;
 
       if (!isSameViewport) {
         applyDefaultView(candles.length);
@@ -859,7 +882,6 @@ const ForexChartComponent = forwardRef<ForexChartRef, ForexChartProps>(
       }
 
       lastViewportResetKeyRef.current = viewportResetKey;
-      prevCandleCountRef.current = candles.length;
       requestCanvasRedraw();
 
       const pWidth = chartRef.current?.priceScale('right').width() ?? 0;

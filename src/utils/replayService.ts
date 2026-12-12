@@ -12,8 +12,10 @@ import {
   type PositionModification,
   type PositionPartialClose,
   type PositionStatus,
+  type StepTimeframePatch,
   type TimeframeData,
 } from '../types/chart.js';
+import { canInheritTimeframe } from './timeframeService.js';
 
 export interface ReplayStepMetadata {
   title?: string;
@@ -746,6 +748,80 @@ export function getNextPlaybackStep(
   }
   const nextStep = clamped + 1;
   return { nextStep, shouldContinue: nextStep < totalSteps };
+}
+
+function hasItems(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0;
+}
+
+function hasDrawingMutations(mutations: DrawingMutations | undefined): boolean {
+  if (!mutations) return false;
+  return (
+    hasItems(mutations.add) ||
+    hasItems(mutations.update) ||
+    hasItems(mutations.hide) ||
+    hasItems(mutations.remove)
+  );
+}
+
+function hasCandleChanges(patch: StepTimeframePatch): boolean {
+  return (
+    hasItems(patch.candles) ||
+    hasItems(patch.candleUpdates) ||
+    (patch.candlesDelta !== undefined && patch.candlesDelta !== null)
+  );
+}
+
+export function isStepActiveForTimeframe(
+  step: ChartReplayStep | undefined,
+  timeframe: string,
+  units?: Record<string, number>,
+): boolean {
+  if (!step) return false;
+  if (hasDrawingMutations(step.commonDrawings)) return true;
+  for (const [tfKey, patch] of Object.entries(step.timeframes ?? {})) {
+    if (!patch) continue;
+    if (tfKey === timeframe && hasCandleChanges(patch)) return true;
+    if (
+      hasDrawingMutations(patch.drawings) &&
+      canInheritTimeframe(tfKey, timeframe, units)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getNextActiveStep(
+  data: ForexChartData | null | undefined,
+  currentStep: number,
+  timeframe: string,
+): number {
+  const steps = data?.steps ?? [];
+  const start = clampStepIndex(currentStep, data);
+  for (let i = start; i < steps.length; i++) {
+    if (isStepActiveForTimeframe(steps[i], timeframe, data?.timeframeUnits)) {
+      return i + 1;
+    }
+  }
+  return steps.length;
+}
+
+export function getPrevActiveStep(
+  data: ForexChartData | null | undefined,
+  currentStep: number,
+  timeframe: string,
+): number {
+  const steps = data?.steps ?? [];
+  const start = clampStepIndex(currentStep, data);
+  for (let j = start - 1; j > 0; j--) {
+    if (
+      isStepActiveForTimeframe(steps[j - 1], timeframe, data?.timeframeUnits)
+    ) {
+      return j;
+    }
+  }
+  return 0;
 }
 
 export function getPlayToggleResult(
